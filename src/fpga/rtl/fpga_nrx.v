@@ -94,6 +94,18 @@ end
 wire	irq_n = ~( intl & inte );
 
 
+// NVC285, the Z80 sync bus controller. The CPU shares the RAM and I/O bus
+// ($8000-$FFFF) with the video in alternate T-states: 2H low is the CPU's,
+// 2H high the video's. A read whose T2 lands in a video T-state gets one wait
+// state, so its data is always sampled from the 285's latch. Writes and ROM
+// reads never wait. h2 is 2H as the CPU sees it, one T-state per level.
+// docs/game/sync-buss-controller-board/ has the schematic reading.
+reg		h2 = 1'b0;
+always @( posedge CCLK ) h2 <= ~h2;
+
+wire	wreq = mr & ad[15] & h2;
+
+
 // address decoders
 wire	rom_Rce = ( ( ad[15:14] == 2'b00        ) & mr );		// $0000-$3FFF(R)
 wire	ram_Rce = ( ( ad[15:11] == 5'b1001_1    ) & mr );		// $9800-$9FFF(R)
@@ -130,9 +142,11 @@ wire [7:0]	idt   = romd | ramd | irqv | vidd | inpd;
 
 // T2Write(0): WR_n asserts in T3, the bus timing this board's RAM glue expects.
 // OUT0(0): OUT (C),0 drives 0, as the NMOS Z80 on the Namco board does.
+// WAIT_n: pause stands in for the board's freeze switch (DIP 8), which grounds
+// the same /WAIT line the 285 drives.
 T80s #(.T2Write(0)) z80(
 	.RESET_n(~RESET), .CLK(CCLK), .CEN(1'b1), .OUT0(1'b0),
-	.WAIT_n(~pause), .INT_n(irq_n), .NMI_n(1'b1), .BUSRQ_n(1'b1), .DI(idt),
+	.WAIT_n(~(pause | wreq)), .INT_n(irq_n), .NMI_n(1'b1), .BUSRQ_n(1'b1), .DI(idt),
 	.M1_n(m1), .MREQ_n(me), .IORQ_n(ie), .RD_n(rd), .WR_n(wr), .RFSH_n(rf), .HALT_n(), .BUSAK_n(),
 	.A(ad),
 	.DO(odt)

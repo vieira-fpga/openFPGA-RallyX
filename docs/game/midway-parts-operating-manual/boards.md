@@ -13,14 +13,15 @@ page 40.
         +-------------------------------------------------+
         |  Game Logic Board I    A082-91385-C000           |
         |    adjustment switches, volume pot               |
-        |    char ROM 8A..8E, RAM 9B..10E, NVC285          |
+        |    char ROM 8A..8E, RAM 9B..10E, NVC293 @ 9R     |
         |    colour PROMs, LS259 latch, audio output       |
         |    drawing M051-00935-C023                       |
         +----------------------+--------------------------+
                                | 72-pin inter-board connector
         +----------------------+--------------------------+
         |  Game Logic Board II   A082-91387-C000           |
-        |    program ROM 1B..1L, RAM 6A..6N, NVC293 @ 6P   |
+        |    program ROM 1B..1L, RAM 6A..6N, Z80 @ 2B,     |
+        |    NVC285 @ 2D, NVC293 @ 6P                      |
         |    drawing M501-00935-C024                       |
         +----------------------+--------------------------+
                                | 44-pin cabinet edge connector
@@ -272,7 +273,7 @@ interface between the two boards. The names are the drawings' own.
 | 11  | `COD2`      | 35  | `AB3`      | 59  | `/WREQ`    |
 | 12  | `COD1`      | 36  | `Y2`       | 60  | `/CMPSYNC` |
 | 13  | `COD0`      | 37  | `Y3`       | 61  | `AUDIO`    |
-| 14  | (illegible) | 38  | `Y1`       | 62  | `GND`      |
+| 14  | `6M*`       | 38  | `Y1`       | 62  | `GND`      |
 | 15  | `FLIP`      | 39  | `Y0`       | ..  | `GND`      |
 | 16  | `SHIFT0`    | 40  | `MATCH`    | 70  | `GND`      |
 | 17  | `SHIFT1`    | 41  | `SOUND ON` | 71  | `+5V`      |
@@ -286,13 +287,15 @@ interface between the two boards. The names are the drawings' own.
 
 Pins 62 to 69 are `GND` and pins 70, 71 and 72 are `+5V`.
 
-*Source: drawing `M051-00935-C024`, right-edge connector list.*
+*Source: drawing `M051-00935-C024`, right-edge connector list. Pin 14 comes
+from Board I's copy of the list, `M051-00935-C023`.*
 
 Notes on reading this table:
 
-- Pin 14's label did not resolve at any zoom the scan supports. It sits between
-  `COD0` and `FLIP` and is probably another clock or code line, but that is a
-  guess, and the cell is left blank rather than invented.
+- Pin 14's label does not resolve on Board II's list, but Board I's copy, down
+  the left edge of manual page 39, reads `6M*` cleanly. That is the delayed
+  6 MHz clock the `NVC285` takes on its pin 1; see
+  [the sync bus controller](#the-sync-bus-controller).
 - Pins 53–56 carry a trailing mark after the name (`4H*`) that is distinct from
   the plain `4V` on pin 47. Both forms appear on the same drawing, so the mark
   means something, most likely a buffered or inverted copy. The drawing has no
@@ -306,6 +309,42 @@ Notes on reading this table:
 The list is the only place in the manual where the hardware designers' own signal
 names appear. Nothing else in the document uses them. The text refers to
 "sounds", "the picture" and "the PC boards", never to `INTON` or `SFTLD`.
+
+## The sync bus controller
+
+The Board II schematic (manual page 41) shows how the `NVC285` at `2D` is
+wired. What the chip does inside is in
+[../sync-buss-controller-board/](../sync-buss-controller-board/README.md),
+from Midway's drawing of its TTL replacement.
+
+| 285 pin | Signal    | Connected to                                              |
+| ------- | --------- | --------------------------------------------------------- |
+| 1, 2, 3 | `6M*`, `1H`, `2H` | Video timing from Board I                         |
+| 4-11    | `DB0-DB7` | The buffered data bus                                     |
+| 12      | `CK`      | Connector pin 29, the strobe for Board I's I/O decoder    |
+| 13      | `R/W`     | Connector pin 28                                          |
+| 15      | `/IORQ`   | Z80 pin 20                                                |
+| 16      | `/RD`     | Z80 pin 21                                                |
+| 17      | `/WREQ`   | `5C` (74LS08) pin 4, which drives Z80 pin 24, `/WAIT`     |
+| 18-25   | `D0-D7`   | The Z80 data bus                                          |
+| 26      | `/M1`     | Z80 pin 27                                                |
+| 27      | `/CS`     | `/VRAM`, from `4B` (74LS139)                              |
+
+`4B` decodes `/MREQ`, `A15` and `/RFSH`, so `/VRAM` is low for every memory
+access to `$8000-$FFFF` that is not a refresh. Work RAM, video RAM and the I/O
+ports all sit behind the 285. The program ROM, at `$0000-$3FFF`, does not.
+
+The schematic labels Z80 pin 24 `/WREQ`, not `/WAIT`. `5C` is drawn as a
+negative-input OR: either the 285's `/WREQ` or connector pin 59's `/WREQ`
+holds the CPU.
+
+Connector pin 59 runs to Board I (manual page 39), where the net goes to one
+position of the DIP switch, which grounds it, and to the count enables of the
+`12P` 74LS161 that clocks off `/VBLANK` and resets the CPU when it overflows.
+That is the freeze switch. MAME's `rallyx.cpp` notes that dip switch 8 "is
+supposed to freeze the game and is entirely handled by hardware". Closing it
+holds the Z80 in a wait state and stops the counter, so the frozen game is not
+reset.
 
 ## Monitor
 

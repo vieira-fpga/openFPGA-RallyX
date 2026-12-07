@@ -15,6 +15,10 @@
 //  port, and that the byte gets to the CPU without a clock edge, the way the
 //  board's input buffers do it.
 //
+//  And the NVC285 sync bus controller's wait request: a read of $8000-$FFFF
+//  in a T-state where 2H is high holds the Z80 for one T-state; ROM reads,
+//  writes, refresh and I/O never wait.
+//
 //  T80s is VHDL and stubbed out (see stubs.v) -- what is under test is the
 //  clock divider, the interrupt raster position and the bus glue, not the CPU.
 //
@@ -31,6 +35,7 @@ reg CLK24M = 0;
 always #20.345 CLK24M = ~CLK24M;      // 24.576 MHz
 
 reg RESET = 1;
+reg pause = 0;
 
 // Driveable so the input read path can be exercised; idle is all-ones because
 // CTR1/CTR2 are negative logic.
@@ -50,7 +55,7 @@ fpga_NRX dut (
     .HP(HP), .VP(VP), .PCLK(PCLK), .POUT(POUT), .SND(SND),
     .DSW(dsw_r), .CTR1(ctr1_r), .CTR2(ctr2_r), .LAMP(LAMP),
     .ROMCL(CLK24M), .ROMAD(16'h0), .ROMDT(8'h0), .ROMEN(1'b0),
-    .pause(1'b0),
+    .pause(pause),
     .hs_address(16'h0), .hs_data_in(8'h0), .hs_data_out(),
     .hs_write(1'b0), .hs_access(1'b0)
 );
@@ -89,13 +94,64 @@ begin
 end
 endtask
 
+task bus_write(input [15:0] addr);
+begin
+    force dut.z80.A      = addr;
+    force dut.z80.RFSH_n = 1'b1;
+    force dut.z80.MREQ_n = 1'b0;
+    force dut.z80.WR_n   = 1'b0;
+    #1;
+end
+endtask
+
+task bus_refresh(input [15:0] addr);
+begin
+    force dut.z80.A      = addr;
+    force dut.z80.RFSH_n = 1'b0;
+    force dut.z80.MREQ_n = 1'b0;
+    #1;
+end
+endtask
+
+task io_read(input [15:0] addr);
+begin
+    force dut.z80.A      = addr;
+    force dut.z80.IORQ_n = 1'b0;
+    force dut.z80.RD_n   = 1'b0;
+    #1;
+end
+endtask
+
 task bus_idle;
 begin
     release dut.z80.A;
     release dut.z80.RFSH_n;
     release dut.z80.MREQ_n;
     release dut.z80.RD_n;
+    release dut.z80.WR_n;
+    release dut.z80.IORQ_n;
     #1;
+end
+endtask
+
+// Step to the next T-state whose 2H level is `level`. h2 changes on the CPU
+// clock's rising edge, the start of a T-state, and holds for the whole of it.
+task tstate_2h(input level);
+begin
+    @(posedge dut.CCLK); #1;
+    if (dut.h2 !== level) begin
+        @(posedge dut.CCLK); #1;
+    end
+end
+endtask
+
+task check_wait(input [511:0] what, input want_wait);
+begin
+    if (dut.z80.WAIT_n !== ~want_wait) begin
+        $display("  FAIL  %0s: WAIT_n = %b, expected %b", what, dut.z80.WAIT_n, ~want_wait);
+        tb_errors = tb_errors + 1;
+    end else
+        $display("  ok    %0s: WAIT_n = %b", what, dut.z80.WAIT_n);
 end
 endtask
 
@@ -174,6 +230,41 @@ initial begin
 
     bus_idle;
     check_b("data bus is quiet when no read is active", dut.idt, 8'h00);
+
+    // ---- NVC285 sync bus controller ----
+    // 2H alternates every T-state: the CPU's slot, then the video's.
+    tstate_2h(1'b0);
+    @(posedge dut.CCLK); #1;
+    check_i("2H in the T-state after a CPU T-state", dut.h2, 1);
+    @(posedge dut.CCLK); #1;
+    check_i("2H in the T-state after that", dut.h2, 0);
+    @(negedge dut.CCLK); #1;
+    check_i("2H holds through the T-state", dut.h2, 0);
+
+    // The 285's chip select is MREQ & A15 & RFSH (Board II, 4B): RAM, video
+    // RAM and the I/O ports at $A000 all sit behind it.
+    tstate_2h(1'b1); bus_read(16'h9800); check_wait("work RAM read, video T-state", 1);
+    tstate_2h(1'b0);                     check_wait("work RAM read, CPU T-state", 0);
+    tstate_2h(1'b1); bus_read(16'h8000); check_wait("video RAM read, video T-state", 1);
+    tstate_2h(1'b1); bus_read(16'hA000); check_wait("IN0 read, video T-state", 1);
+    tstate_2h(1'b1); bus_read(16'hFFFF); check_wait("read at $FFFF, video T-state", 1);
+    bus_idle;
+
+    // What never waits: ROM, writes, refresh and I/O.
+    tstate_2h(1'b1); bus_read(16'h3FFF);    check_wait("ROM read, video T-state", 0);
+    bus_idle;
+    tstate_2h(1'b1); bus_write(16'h9800);   check_wait("work RAM write, video T-state", 0);
+    bus_idle;
+    tstate_2h(1'b1); bus_refresh(16'h9800); check_wait("refresh at $9800, video T-state", 0);
+    bus_idle;
+    tstate_2h(1'b1); io_read(16'h9800);     check_wait("I/O read, video T-state", 0);
+    bus_idle;
+    tstate_2h(1'b1);                        check_wait("idle bus, video T-state", 0);
+
+    // Pause is the freeze switch: it holds WAIT on its own.
+    pause = 1'b1;
+    tstate_2h(1'b0); #1;                    check_wait("pause, CPU T-state", 1);
+    pause = 1'b0; #1;
 
     report("fpga_NRX");
 end

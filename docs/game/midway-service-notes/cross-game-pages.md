@@ -161,4 +161,6 @@ contain Rally-X entries until someone reads them.
 `CUSTOM CHIPS` is the one to read first. The operating manual gives the `NVC285`
 and `NVC293` a one-line function each and nothing more, so a catalogue-wide page
 under that title is the best remaining chance of learning anything else about
-them.
+them. For the `NVC285`, Midway's schematic of its TTL replacement board turned
+up in the Pac-Man manual instead; see
+[../sync-buss-controller-board/](../sync-buss-controller-board/README.md).
