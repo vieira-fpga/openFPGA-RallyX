@@ -12,7 +12,10 @@ from _common import REPO_ROOT, Fail, run, step
 # Test ROMs replace the game's program ROM, $0000-$3FFF, and keep the rest of
 # the core ROM image: the character ROM, the colour PROMs and the wave ROM.
 PROGRAM_SIZE = 0x4000
-SOURCE = "roms/cpu/zexall.s"
+SOURCES = {
+    "zexall": "roms/cpu/zexall.s",
+    "syncbus": "roms/syncbus/syncbus.s",
+}
 OUT_DIR = "build/test-roms"
 
 # sdasz80 and sdldz80 come with SDCC. On Windows, MSYS2 has them:
@@ -86,9 +89,15 @@ def core_image(zip_path: pathlib.Path, program: bytes) -> tuple[str, bytes]:
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=(
-            "Assemble the CPU test ROM, roms/cpu/zexall.s. With --zip, also "
-            "build a core ROM image that runs it in place of the game."
+            "Assemble a test ROM from roms/. With --zip, also build a core ROM "
+            "image that runs it in place of the game."
         )
+    )
+    parser.add_argument(
+        "--rom",
+        choices=sorted(SOURCES),
+        default="zexall",
+        help="which test ROM to build (default: zexall)",
     )
     parser.add_argument(
         "--zip",
@@ -100,8 +109,8 @@ def main() -> None:
     out_dir = REPO_ROOT / OUT_DIR
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    program = assemble(REPO_ROOT / SOURCE)
-    program_path = out_dir / "zexall.bin"
+    program = assemble(REPO_ROOT / SOURCES[args.rom])
+    program_path = out_dir / f"{args.rom}.bin"
     program_path.write_bytes(program)
     step(f"Wrote {program_path} ({len(program)} bytes)")
 
@@ -109,7 +118,7 @@ def main() -> None:
         setname, image = core_image(args.zip, program)
         image_path = out_dir / f"{setname}.rom"
         image_path.write_bytes(image)
-        step(f"Wrote {image_path} ({len(image)} bytes), the zexall ROM for {setname}")
+        step(f"Wrote {image_path} ({len(image)} bytes), the {args.rom} ROM for {setname}")
 
 
 if __name__ == "__main__":

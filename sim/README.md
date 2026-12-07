@@ -16,7 +16,7 @@ what it measured rather than just a verdict — the numbers are the point.
 | Testbench | Asserts |
 |---|---|
 | `tb_hvgen` | 384x264 raster, 288x224 active, 16.000 kHz line rate, 60.6061 Hz frame rate |
-| `tb_fpga_nrx` | Z80 at 3.072 MHz; frame interrupt on line 224, inside vblank, at 60.606 Hz; IN0/IN1/DSW decode at $A000/$A080/$A100, read unlatched |
+| `tb_fpga_nrx` | Z80 at 3.072 MHz; frame interrupt on line 224, inside vblank, at 60.606 Hz; IN0/IN1/DSW decode at $A000/$A080/$A100, read unlatched; the NVC285's wait request, on $8000-$FFFF reads in a 2H-high T-state only |
 | `tb_nrx_video` | PCLK at 6.144 MHz, 50% duty; sprite divider holds constant phase against it |
 | `tb_nrx_sprite` | 95-pixel blanking budget, and the sprite scan finishing inside it |
 | `tb_nrx_sound` | 96.000 kHz WSG sampling; pitch = 96000 x freq / 2^20; wave ROM outruns sampling |
@@ -26,6 +26,8 @@ what it measured rather than just a verdict — the numbers are the point.
 | `tb_t80_timing` | Z80 instruction cycle counts — T-states per unprefixed instruction, measured M1-to-M1 |
 | `tb_t80_prefixed` | T-states for the CB/ED/DD/FD instructions the game uses — LDIR 21/16, IX/IY, `DD CB` |
 | `tb_t80_interrupt` | Mode 0 interrupt acknowledge: the EI shadow, the vector taken off the bus, RST 30h, 13 T-states |
+| `tb_t80_syncbus` | T80 under the NVC285's wait: one extra T-state per waited RAM read, the right byte back, and syncbus.s's loop settling on 34 T-states from either phase |
+| `tb_t80_syncbus_rom` | roms/syncbus/syncbus.s on a minimal board, with and without the 285, from both 2H phases: the counts the Pocket should show |
 | `tb_t80_exerciser` | T80's actual results and flags, against prelim.com — and zexdoc/zexall on demand |
 | `tb_t80` | T80 compiled with Verilator: FUSE's per-opcode registers, memory and bus-cycle timing, prelim; with `--exercisers`, z80test, zexdoc, zexall and the CPU test ROM |
 
@@ -37,7 +39,7 @@ Cyclone V, but under Icarus they stay X forever and the clocks never start — t
 module just looks dead. Every testbench here opens with an `initial` block
 forcing them to 0. Copy that pattern for any new one.
 
-**The Z80 runs under GHDL, not Icarus.** `T80s` is VHDL, so the four `tb_t80_*`
+**The Z80 runs under GHDL, not Icarus.** `T80s` is VHDL, so the `tb_t80_*`
 benches live in `sim/vhdl/` and `tools/sim.py` routes them to GHDL automatically. If GHDL
 is missing the runner skips it and says so rather than failing. The Verilog
 benches still use the inert `T80s` in `stubs.v` — they measure the glue around
@@ -123,4 +125,5 @@ that model cannot be found does it fall back to the behavioural stand-in in
   checked by the Quartus compile rather than by simulation.
 - T80 inside the board. `tb_t80` drives the CPU alone, and the Verilog
   benches stub it out, so nothing simulates the game's own code on the real
-  CPU. The CPU test ROM on the Pocket is that check.
+  CPU. The CPU test ROM on the Pocket is that check. `tb_t80_syncbus_rom`
+  comes closest, with a board model that has only what syncbus.s touches.

@@ -12,6 +12,63 @@ needs SDCC, which on Windows comes from MSYS2:
 C:\msys64\usr\bin\bash -lc "pacman -S mingw-w64-ucrt-x86_64-sdcc"
 ```
 
+## syncbus/ - the NVC285 sync bus controller
+
+`syncbus.s` checks the CPU gets the 285's wait states. The 285 holds the Z80
+for one T-state when a read of $8000-$FFFF lands in the video's half of the
+shared bus, and the ROM times one loop per frame twice: once reading work RAM,
+which waits, and once reading ROM, which does not.
+[docs/game/sync-buss-controller-board/](../docs/game/sync-buss-controller-board/README.md)
+has the circuit.
+
+Before the Pocket, it runs in simulation, with and without the 285:
+
+```
+python tools/build_test_rom.py --rom syncbus
+python tools/sim.py --test tb_t80_syncbus_rom
+```
+
+### On the Pocket
+
+1. Build and install the core as usual (`python tools/build.py --package`).
+2. Build the test image from your MAME set:
+   `python tools/build_test_rom.py --rom syncbus --zip path/to/rallyx.zip`.
+   It writes `build/test-roms/rallyx.rom` (or `nrallyx.rom`).
+3. On the SD card, rename `Assets/rallyx/common/rallyx.rom` to keep it, and
+   copy the test image in its place.
+4. Start Rally-X from the Pocket's menu. The numbers settle within a second.
+5. Afterwards, put the real `rallyx.rom` back.
+
+If the screen stays blank, press any button or direction to step the text
+through the 64 palette lines, as with the CPU test.
+
+**A pass** reads:
+
+```
+SYNC BUS TEST   NVC285
+
+RAM LOOP   05D1
+ROM LOOP   05FE
+DIFFERENCE 002D
+```
+
+They are loop passes per frame in hex: 1489 passes of 34 T-states and 1534 of
+33. For the first 12 seconds they never move. After that the core's high-score
+logic pauses the CPU for a few microseconds about once a second, and a count
+may dip by one to three for a single reading. That is the core, not the test.
+Read the values shown nearly all of the time.
+
+**A failure** is any of:
+
+- `RAM LOOP 05FE` and `DIFFERENCE 0000`: the CPU never waits, which is what a
+  core without the 285 shows.
+- Any other `RAM LOOP` value, or numbers that move in the first 12 seconds:
+  the wait is there but not the 285's, either more than one T-state or on the
+  wrong reads.
+- `ROM LOOP` other than `05FE`: something is slowing ROM reads, or the frame
+  interrupt is not at 60.606 Hz.
+- The game's attract mode, or garbage: the test image was not loaded.
+
 ## cpu/ - the Z80
 
 `zexall.s` is Frank Cringle's zexall, the Z80 instruction exerciser, ported to

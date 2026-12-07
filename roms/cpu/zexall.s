@@ -53,7 +53,10 @@ HSCROLL		= 0xA130
 VSCROLL		= 0xA140
 INTENABLE	= 0xA181
 BLANK		= 0x40		; the character ROM's space
-DEFAULT_ATTR	= 0x21		; palette line 1, drawn in front of sprites
+; Attribute bit 6 set draws a tile upright, which is how the game writes its
+; own text. Clear, the tile is mirrored left to right.
+UPRIGHT		= 0x40
+DEFAULT_ATTR	= UPRIGHT+0x21	; palette line $21, drawn in front of sprites
 
 ; Work RAM, $9800-$9FFF.
 msbt		= 0x9800	; machine state before test: memop,iy,ix,hl,de,bc,af
@@ -824,7 +827,8 @@ poll:	push	af
 	ld	hl,#attr
 	ld	a,(hl)
 	inc	a
-	and	#0x3f		; bits 6 and 7 would flip the tiles
+	and	#0x3f		; the palette line; bit 7 would flip the tile vertically
+	or	#UPRIGHT
 	ld	(hl),a
 	call	paint
 1$:	pop	hl
