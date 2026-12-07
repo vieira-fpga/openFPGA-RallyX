@@ -3,6 +3,13 @@
 # one-line edit into a whole-file diff.
 * text=auto
 
+# Verilog checks out as LF everywhere. verible-verilog-format fails to converge
+# on a CRLF file that has a "verilog_format: off" region, and leaves the file
+# unformatted.
+*.v     text eol=lf
+*.sv    text eol=lf
+*.vh    text eol=lf
+
 # Never convert binaries. A mangled bitstream or Pocket image is silent
 # corruption that only shows up on hardware.
 *.png   binary

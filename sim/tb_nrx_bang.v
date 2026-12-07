@@ -1,4 +1,4 @@
-`timescale 1ns/1ps
+`timescale 1ns / 1ps
 //============================================================================
 //  NRX_BANG timing.
 //
@@ -15,26 +15,31 @@
 //============================================================================
 module tb_nrx_bang;
 
-localparam real    MASTER_HZ  = 24576000.0;
-localparam real    CE_HZ      = 2000.0;
-localparam integer BURST_LEN  = 3584;
+  localparam real    MASTER_HZ = 24576000.0;
+  localparam real    CE_HZ     = 2000.0;
+  localparam integer BURST_LEN = 3584;
 
-reg CLK24M = 0;
-always #20.345 CLK24M = ~CLK24M;      // 24.576 MHz
+  reg CLK24M = 0;
+  always #20.345 CLK24M = ~CLK24M;  // 24.576 MHz
 
-reg RESET = 1;
-reg BANG  = 0;
-wire [5:0] OUT;
+  reg RESET = 1;
+  reg BANG = 0;
+  wire [5:0] OUT;
 
-NRX_BANG dut (.CLK24M(CLK24M), .RESET(RESET), .BANG(BANG), .OUT(OUT));
+  NRX_BANG dut (
+      .CLK24M(CLK24M),
+      .RESET(RESET),
+      .BANG(BANG),
+      .OUT(OUT)
+  );
 
-`include "check.vh"
+  `include "check.vh"
 
-real t0, t1;
-integer ticks, decrements;
-real burst_seconds;
+  real t0, t1;
+  integer ticks, decrements;
+  real burst_seconds;
 
-initial begin
+  initial begin
     $display("NRX_BANG");
 
     repeat (4) @(posedge CLK24M);
@@ -45,15 +50,17 @@ initial begin
     check_i("idle OUT (mid-scale)", OUT, 32);
 
     // ---- ce_2k rate ----
-    @(posedge dut.ce_2k); t0 = $realtime;
-    @(posedge dut.ce_2k); t1 = $realtime;
-    check_hz("ce_2k", 1.0e9/(t1-t0), CE_HZ, 0.5);
+    @(posedge dut.ce_2k);
+    t0 = $realtime;
+    @(posedge dut.ce_2k);
+    t1 = $realtime;
+    check_hz("ce_2k", 1.0e9 / (t1 - t0), CE_HZ, 0.5);
 
     // ---- one envelope tick per ce_2k, and the burst loads to BURST_LEN ----
     @(negedge CLK24M);
     BANG = 1;
     @(posedge dut.ce_2k);
-    @(negedge CLK24M);                 // let the load settle
+    @(negedge CLK24M);  // let the load settle
     check_i("burst load", dut.burst, BURST_LEN);
     check_i("envelope load", dut.env, 12'hFFF);
     BANG = 0;
@@ -62,10 +69,10 @@ initial begin
     decrements = 0;
     ticks = 0;
     while (ticks < 50) begin
-        @(posedge dut.ce_2k);
-        @(negedge CLK24M);
-        decrements = decrements + 1;
-        ticks = ticks + 1;
+      @(posedge dut.ce_2k);
+      @(negedge CLK24M);
+      decrements = decrements + 1;
+      ticks = ticks + 1;
     end
     check_i("burst after 50 ticks", dut.burst, BURST_LEN - decrements);
 
@@ -74,18 +81,17 @@ initial begin
 
     // ---- the bang must actually move the output ----
     if (OUT === 6'd32) begin
-        $display("  FAIL  output never left idle during the burst");
-        tb_errors = tb_errors + 1;
-    end else
-        $display("  ok    output is swinging during the burst (OUT = %0d)", OUT);
+      $display("  FAIL  output never left idle during the burst");
+      tb_errors = tb_errors + 1;
+    end else $display("  ok    output is swinging during the burst (OUT = %0d)", OUT);
 
     report("NRX_BANG");
-end
+  end
 
-initial begin
-    #50_000_000;                        // 50 ms guard
+  initial begin
+    #50_000_000;  // 50 ms guard
     $display("FAIL  timeout");
     $finish;
-end
+  end
 
 endmodule
