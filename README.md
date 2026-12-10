@@ -74,4 +74,6 @@ The authors, contributors, and maintainers of this core are in no way associated
 - Patrik Rak (z80test Z80 tests) - [GitHub](https://github.com/raxoft/z80test)
 - The Fuse emulator project (Z80 core tests) - [Fuse](https://fuse-emulator.sourceforge.net/)
 - David Banks and TonyB (Z80 undocumented flag measurements) - [Z80Decoder wiki](https://github.com/hoglet67/Z80Decoder/wiki/Undocumented-Flags)
+- Adam Gastineau `agg23` (APF data loader) - [analogue-pocket-utils](https://github.com/agg23/analogue-pocket-utils)
+- opengateware (Pocket I2S audio output) - [pocket_i2s](https://github.com/opengateware/arcade-digdug/tree/master/modules/pocket-i2s)
 - RndMnkIII (Analogizer) - [GitHub](https://github.com/RndMnkIII/Analogizer)
