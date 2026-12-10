@@ -58,3 +58,6 @@ __pycache__/
 # Assembled ROM blobs (copyrighted - never commit)
 build/
 *.rom
+
+# Local
+.legacy/
