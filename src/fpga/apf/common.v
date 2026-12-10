@@ -36,121 +36,119 @@
 //
 // 2-stage synchronizer
 //
-module synch_2 #(parameter WIDTH = 1) (
-    input  wire [WIDTH-1:0] i,      // input signal
-    output reg  [WIDTH-1:0] o,      // synchronized output
-    input  wire             clk,    // clock to synchronize on
-    output wire             rise,   // one-cycle rising edge pulse
-    output wire             fall    // one-cycle falling edge pulse
+module synch_2 #(
+    parameter WIDTH = 1
+) (
+    input  wire [WIDTH-1:0] i,     // input signal
+    output reg  [WIDTH-1:0] o,     // synchronized output
+    input  wire             clk,   // clock to synchronize on
+    output wire             rise,  // one-cycle rising edge pulse
+    output wire             fall   // one-cycle falling edge pulse
 );
 
-reg [WIDTH-1:0] stage_1;
-reg [WIDTH-1:0] stage_2;
-reg [WIDTH-1:0] stage_3;
+  reg [WIDTH-1:0] stage_1;
+  reg [WIDTH-1:0] stage_2;
+  reg [WIDTH-1:0] stage_3;
 
-assign rise = (WIDTH == 1) ? (o & ~stage_2) : 1'b0;
-assign fall = (WIDTH == 1) ? (~o & stage_2) : 1'b0;
-always @(posedge clk) 
-   {stage_2, o, stage_1} <= {o, stage_1, i};
-   
+  assign rise = (WIDTH == 1) ? (o & ~stage_2) : 1'b0;
+  assign fall = (WIDTH == 1) ? (~o & stage_2) : 1'b0;
+  always @(posedge clk) {stage_2, o, stage_1} <= {o, stage_1, i};
+
 endmodule
 
 
 //
 // 3-stage synchronizer
 //
-module synch_3 #(parameter WIDTH = 1) (
-   input  wire [WIDTH-1:0] i,     // input signal
-   output reg  [WIDTH-1:0] o,     // synchronized output
-   input  wire             clk,   // clock to synchronize on
-   output wire             rise,   // one-cycle rising edge pulse
-   output wire             fall    // one-cycle falling edge pulse
+module synch_3 #(
+    parameter WIDTH = 1
+) (
+    input  wire [WIDTH-1:0] i,     // input signal
+    output reg  [WIDTH-1:0] o,     // synchronized output
+    input  wire             clk,   // clock to synchronize on
+    output wire             rise,  // one-cycle rising edge pulse
+    output wire             fall   // one-cycle falling edge pulse
 );
 
-reg [WIDTH-1:0] stage_1;
-reg [WIDTH-1:0] stage_2;
-reg [WIDTH-1:0] stage_3;
+  reg [WIDTH-1:0] stage_1;
+  reg [WIDTH-1:0] stage_2;
+  reg [WIDTH-1:0] stage_3;
 
-assign rise = (WIDTH == 1) ? (o & ~stage_3) : 1'b0;
-assign fall = (WIDTH == 1) ? (~o & stage_3) : 1'b0;
-always @(posedge clk) 
-   {stage_3, o, stage_2, stage_1} <= {o, stage_2, stage_1, i};
-   
+  assign rise = (WIDTH == 1) ? (o & ~stage_3) : 1'b0;
+  assign fall = (WIDTH == 1) ? (~o & stage_3) : 1'b0;
+  always @(posedge clk) {stage_3, o, stage_2, stage_1} <= {o, stage_2, stage_1, i};
+
 endmodule
 
 
 module bram_block_dp #(
-   parameter DATA = 32,
-   parameter ADDR = 7
+    parameter DATA = 32,
+    parameter ADDR = 7
 ) (
-   input  wire            a_clk,
-   input  wire            a_wr,
-   input  wire [ADDR-1:0] a_addr,
-   input  wire [DATA-1:0] a_din,
-   output reg  [DATA-1:0] a_dout,
- 
-   input  wire            b_clk,
-   input  wire            b_wr,
-   input  wire [ADDR-1:0] b_addr,
-   input  wire [DATA-1:0] b_din,
-   output reg  [DATA-1:0] b_dout
+    input  wire            a_clk,
+    input  wire            a_wr,
+    input  wire [ADDR-1:0] a_addr,
+    input  wire [DATA-1:0] a_din,
+    output reg  [DATA-1:0] a_dout,
+
+    input  wire            b_clk,
+    input  wire            b_wr,
+    input  wire [ADDR-1:0] b_addr,
+    input  wire [DATA-1:0] b_din,
+    output reg  [DATA-1:0] b_dout
 );
 
-reg [DATA-1:0] mem [(2**ADDR)-1:0];
- 
-always @(posedge a_clk) begin
-   if(a_wr) begin
+  reg [DATA-1:0] mem[(2**ADDR)-1:0];
+
+  always @(posedge a_clk) begin
+    if (a_wr) begin
       a_dout <= a_din;
       mem[a_addr] <= a_din;
-   end else
-      a_dout <= mem[a_addr];
-end
- 
-always @(posedge b_clk) begin
-   if(b_wr) begin
+    end else a_dout <= mem[a_addr];
+  end
+
+  always @(posedge b_clk) begin
+    if (b_wr) begin
       b_dout <= b_din;
       mem[b_addr] <= b_din;
-   end else
-      b_dout <= mem[b_addr];
-end
+    end else b_dout <= mem[b_addr];
+  end
 
 endmodule
 
 
 module bram_block_dp_nonstd #(
-   parameter DATA = 32,
-   parameter ADDR = 7,
-   parameter DEPTH = 128
+    parameter DATA  = 32,
+    parameter ADDR  = 7,
+    parameter DEPTH = 128
 ) (
-   input  wire            a_clk,
-   input  wire            a_wr,
-   input  wire [ADDR-1:0] a_addr,
-   input  wire [DATA-1:0] a_din,
-   output reg  [DATA-1:0] a_dout,
- 
-   input  wire            b_clk,
-   input  wire            b_wr,
-   input  wire [ADDR-1:0] b_addr,
-   input  wire [DATA-1:0] b_din,
-   output reg  [DATA-1:0] b_dout
+    input  wire            a_clk,
+    input  wire            a_wr,
+    input  wire [ADDR-1:0] a_addr,
+    input  wire [DATA-1:0] a_din,
+    output reg  [DATA-1:0] a_dout,
+
+    input  wire            b_clk,
+    input  wire            b_wr,
+    input  wire [ADDR-1:0] b_addr,
+    input  wire [DATA-1:0] b_din,
+    output reg  [DATA-1:0] b_dout
 );
 
-reg [DATA-1:0] mem [DEPTH-1:0];
- 
-always @(posedge a_clk) begin
-   if(a_wr) begin
+  reg [DATA-1:0] mem[DEPTH-1:0];
+
+  always @(posedge a_clk) begin
+    if (a_wr) begin
       a_dout <= a_din;
       mem[a_addr] <= a_din;
-   end else
-      a_dout <= mem[a_addr];
-end
- 
-always @(posedge b_clk) begin
-   if(b_wr) begin
+    end else a_dout <= mem[a_addr];
+  end
+
+  always @(posedge b_clk) begin
+    if (b_wr) begin
       b_dout <= b_din;
       mem[b_addr] <= b_din;
-   end else
-      b_dout <= mem[b_addr];
-end
+    end else b_dout <= mem[b_addr];
+  end
 
 endmodule

@@ -160,8 +160,7 @@ module data_loader #(
   localparam READ_WRITE_EN_CYCLE_OFF = READ_WRITE + WRITE_MEM_EN_CYCLE_LENGTH;
   localparam READ_WRITE_END_DEFAULT = WRITE_MEM_CLOCK_DELAY - 1;
   // Must use max to prevent READ_WRITE_END from being the same as READ_WRITE_EN_CYCLE_OFF
-  localparam READ_WRITE_END =
-  `MAX(READ_WRITE_END_DEFAULT, READ_WRITE_EN_CYCLE_OFF + 1);
+  localparam READ_WRITE_END = `MAX(READ_WRITE_END_DEFAULT, READ_WRITE_EN_CYCLE_OFF + 1);
   localparam HAS_DELAY = READ_WRITE_END_DEFAULT > READ_WRITE_EN_CYCLE_OFF;
 
   always @(posedge clk_memory) begin
