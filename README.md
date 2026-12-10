@@ -22,6 +22,21 @@ ___
 
 Rally-X is Namco's 1980 maze-chase arcade game. You drive a car through a scrolling maze and collect every flag while enemy cars chase you. A smoke screen holds them off for a moment, and a radar shows where the flags and the chasers are. New Rally-X followed in 1981.
 
+<table>
+    <tr>
+        <th>Rally-X</th>
+        <th>New Rally-X</th>
+    </tr>
+    <tr>
+        <td><img width="400" src=".github/assets/screenshots/rallyx-chase.png" alt="Rally-X: three red cars chase the player's blue car" /></td>
+        <td><img width="400" src=".github/assets/screenshots/nrallyx-smoke.png" alt="New Rally-X: the player's car lays a smoke screen" /></td>
+    </tr>
+    <tr>
+        <td><img width="400" src=".github/assets/screenshots/rallyx-smoke.png" alt="Rally-X: the player's car lays a smoke screen" /></td>
+        <td><img width="400" src=".github/assets/screenshots/nrallyx-cast.png" alt="New Rally-X: the attract-mode cast screen" /></td>
+    </tr>
+</table>
+
 ## Installation
 
 The core ships without game data. Each game needs its own ROM image, `rallyx.rom` or `nrallyx.rom`, in `Assets/rallyx/common/` on your SD card.
