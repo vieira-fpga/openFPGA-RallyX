@@ -7,13 +7,14 @@ on:
 
 permissions:
   contents: write
+  pull-requests: read
 
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout (full history for changelog)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -41,26 +42,17 @@ jobs:
       - name: Package SD layout and zip
         run: python3 tools/package.py --zip
 
-      - name: Generate changelog
-        run: |
-          PREV="$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)"
-          if [ -n "$PREV" ]; then
-            echo "## Changes since ${PREV}" > CHANGELOG.md
-            RANGE="${PREV}..${GITHUB_REF_NAME}"
-          else
-            echo "## Initial release" > CHANGELOG.md
-            RANGE="${GITHUB_REF_NAME}"
-          fi
-          echo "" >> CHANGELOG.md
-          git log --no-merges --pretty='- %s (%h)' "$RANGE" >> CHANGELOG.md
-          echo "" >> CHANGELOG.md
-          echo "### Install" >> CHANGELOG.md
-          echo "" >> CHANGELOG.md
-          echo "Unzip the \`Cores\`, \`Platforms\` and \`Assets\` folders to the root of your SD card." >> CHANGELOG.md
-          echo "ROMs are not included. Pupdate fetches them for you; otherwise place your own \`rallyx.rom\` and/or \`nrallyx.rom\` (21,280 bytes each) in \`/Assets/rallyx/common/\`. Keep those filenames, because the core finds each game by name. The Pocket asks which one to load each time the core starts, and you can switch games from the core menu while it's running." >> CHANGELOG.md
+      # Claude picks up to five highlights a player would notice, over the full
+      # changelog. Without the API key, or if the call fails, the notes go out
+      # without highlights.
+      - name: Write release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: python3 tools/release_notes.py --tag "$GITHUB_REF_NAME" --output CHANGELOG.md
 
       - name: Create GitHub release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           name: "Rally-X ${{ github.ref_name }}"
           body_path: CHANGELOG.md
