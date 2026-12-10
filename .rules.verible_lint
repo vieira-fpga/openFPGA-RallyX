@@ -1,0 +1,29 @@
+# Verible's default rules are lowRISC's SystemVerilog style guide. Almost
+# everything here is Verilog-2001 inherited from Analogue, MiSTer and the
+# Analogizer project, kept close to upstream on purpose, so these rules only
+# ask us to restyle code we do not own. Rules not listed stay on.
+
+# Whitespace and layout.
+-no-tabs
+-no-trailing-spaces
+-line-length
+
+# SystemVerilog-only constructs, which a .v file cannot use.
+-always-comb
+-explicit-function-lifetime
+-explicit-task-lifetime
+-explicit-function-task-parameter-type
+-explicit-parameter-storage-type
+
+# Naming and structure conventions upstream never followed.
+-module-filename
+-parameter-name-style
+-macro-name-style
+-unpacked-dimensions-range-ordering
+-case-missing-default
+-module-port
+-module-parameter
+-suggest-parentheses
+
+# Quartus generates the PLL wrappers with defparam.
+-forbid-defparam
