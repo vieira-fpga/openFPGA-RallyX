@@ -7,7 +7,7 @@ module fpga_NRX (
 
     input [8:0] HP,  // VIDEO H-POSITION input
     input [8:0] VP,  // VIDEO V-POSITION input
-    output PCLK,  // PIXEL Clock output
+    output PCLK_EN,  // high for the CLK24M clock HP/VP and POUT step on
     output [7:0] POUT,  // PIXEL Color output
 
     output [7:0] SND,  // Sound (unsigned PCM)
@@ -18,8 +18,7 @@ module fpga_NRX (
 
     output [1:0] LAMP,  // Lamp output
 
-    input    ROMCL,  // Downloaded ROM image
-    input  [15:0]  ROMAD,
+    input  [15:0]  ROMAD,  // Downloaded ROM image, on CLK24M
     input   [7:0] ROMDT,
     input    ROMEN,
 
@@ -34,14 +33,17 @@ module fpga_NRX (
 
 
   //--------------------------------------------------
-  //  Clock Generators
+  //  Timing
   //--------------------------------------------------
-  reg [2:0] _CCLK;
-  always @(posedge CLK24M) _CCLK <= _CCLK + 1;
+  // Everything runs on CLK24M. TICK counts its clocks, and each slower part of
+  // the board acts only on the clocks its enable picks out of it: the CPU on
+  // one in 8 (3.072 MHz), the pixel on one in 4 (6.144 MHz), the sound on one
+  // in 256 (96 kHz). The counter starts at 0 and never resets, so those parts
+  // keep the same phase against each other from power-up on.
+  reg [7:0] TICK = 8'd0;
+  always @(posedge CLK24M) TICK <= TICK + 8'd1;
 
-  wire CLK = CLK24M;  // 24MHz
-  wire CCLKx2 = _CCLK[1];  // CPU CLOCKx2 : 6.0MHz
-  wire CCLK = _CCLK[2];  // CPU CLOCK   : 3.0MHz
+  wire CCLK_EN = (TICK[2:0] == 3'd3);  // one Z80 T-state
 
 
   //--------------------------------------------------
@@ -78,16 +80,18 @@ module fpga_NRX (
   wire lp1w = (lat_Wce & (ad[3:0] == 4'h5));
   wire iowr = ((~wr) & (~ie) & m1);
 
-  always @(posedge CCLK) begin
-    if (iowr) intv <= odt;
-    if (vblk) intl <= 1'b1;
-    if (iewr) begin
-      inte <= odt[0];
-      intl <= 1'b0;
+  always @(posedge CLK24M) begin
+    if (CCLK_EN) begin
+      if (iowr) intv <= odt;
+      if (vblk) intl <= 1'b1;
+      if (iewr) begin
+        inte <= odt[0];
+        intl <= 1'b0;
+      end
+      if (bngw) bang <= odt[0];
+      if (lp0w) lp0r <= odt[0];
+      if (lp1w) lp1r <= odt[0];
     end
-    if (bngw) bang <= odt[0];
-    if (lp0w) lp0r <= odt[0];
-    if (lp1w) lp1r <= odt[0];
   end
 
   wire irq_n = ~(intl & inte);
@@ -100,7 +104,7 @@ module fpga_NRX (
   // reads never wait. h2 is 2H as the CPU sees it, one T-state per level.
   // docs/game/sync-buss-controller-board/ has the schematic reading.
   reg  h2 = 1'b0;
-  always @(posedge CCLK) h2 <= ~h2;
+  always @(posedge CLK24M) if (CCLK_EN) h2 <= ~h2;
 
   wire       wreq = mr & ad[15] & h2;
 
@@ -116,23 +120,24 @@ module fpga_NRX (
 
   wire [7:0] romdata;
   DLROM #(14, 8) cpurom (
-      CCLK,
-      ad[13:0],
-      romdata,
-      ROMCL,
-      ROMAD,
-      ROMDT,
-      ROMEN & (ROMAD[15:14] == 2'b00)
+      .CL (CLK24M),
+      .CE0(CCLK_EN),
+      .AD0(ad[13:0]),
+      .DO0(romdata),
+      .AD1(ROMAD[13:0]),
+      .DI1(ROMDT),
+      .WE1(ROMEN & (ROMAD[15:14] == 2'b00))
   );
 
   // Work RAM (2KB)
   wire [7:0] ramdata;
   GSPRAM #(11, 8) workram (
-      CCLK,
-      ad[10:0],
-      ram_Wce,
-      odt,
-      ramdata
+      .CL(CLK24M),
+      .CE(CCLK_EN),
+      .AD(ad[10:0]),
+      .WE(ram_Wce),
+      .DI(odt),
+      .DO(ramdata)
   );
 
 
@@ -161,8 +166,8 @@ module fpga_NRX (
       .T2Write(0)
   ) z80 (
       .RESET_n(~RESET),
-      .CLK(CCLK),
-      .CEN(1'b1),
+      .CLK(CLK24M),
+      .CEN(CCLK_EN),
       .OUT0(1'b0),
       .WAIT_n(~(pause | wreq)),
       .INT_n(irq_n),
@@ -186,12 +191,13 @@ module fpga_NRX (
   //  VIDEO
   //--------------------------------------------------
   NRX_VIDEO video (
-      .VCLKx4(CLK),
+      .CLK24M(CLK24M),
+      .PHASE(TICK[1:0]),
       .HPOSi(HP),
       .VPOSi(VP),
-      .PCLK(PCLK),
+      .PCLK_EN(PCLK_EN),
       .POUT(POUT),
-      .CPUCLK(CCLK),
+      .CPUEN(CCLK_EN),
       .CPUADDR(ad),
       .CPUDI(odt),
       .CPUDO(viddata),
@@ -199,7 +205,6 @@ module fpga_NRX (
       .CPUWE(mw),
       .CPUDT(vid_Rce),
 
-      .ROMCL(ROMCL),
       .ROMAD(ROMAD),
       .ROMDT(ROMDT),
       .ROMEN(ROMEN),
@@ -215,8 +220,9 @@ module fpga_NRX (
   //  SOUND
   //--------------------------------------------------
   NRX_SOUND sound (
-      .CLK24M(CLK),
-      .CCLK(CCLK),
+      .CLK24M(CLK24M),
+      .TICK(TICK),
+      .CPUEN(CCLK_EN),
       .RESET(RESET),
       .SND(SND),
       .AD(ad[4:0]),
@@ -224,7 +230,6 @@ module fpga_NRX (
       .WR(snd_Wce),
       .BANG(bang),
 
-      .ROMCL(ROMCL),
       .ROMAD(ROMAD),
       .ROMDT(ROMDT),
       .ROMEN(ROMEN)

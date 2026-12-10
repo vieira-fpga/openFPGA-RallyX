@@ -2,14 +2,15 @@
     FPGA New Rally-X (Video Part)
 ***************************************************************/
 module NRX_VIDEO (
-    input VCLKx4,  // 24.976MHz
+    input       CLK24M,  // 24.576MHz, the only clock
+    input [1:0] PHASE,   // CLK24M clocks within the pixel, from fpga_NRX's TICK
 
     input  [8:0]  HPOSi,
     input  [8:0]  VPOSi,
-    output    PCLK,
+    output    PCLK_EN,
     output reg [7:0] POUT,
 
-    input         CPUCLK,
+    input         CPUEN,    // CPU T-state enable
     input  [15:0] CPUADDR,
     input  [ 7:0] CPUDI,
     output [ 7:0] CPUDO,
@@ -17,7 +18,6 @@ module NRX_VIDEO (
     input         CPUWE,
     output        CPUDT,
 
-    input        ROMCL,
     input [15:0] ROMAD,
     input [ 7:0] ROMDT,
     input        ROMEN,
@@ -33,17 +33,15 @@ module NRX_VIDEO (
   wire [8:0] VPOS = VPOSi + (HPOSi >= 504);
 
   //-----------------------------------------
-  //  Clock generators
+  //  Pixel timing
   //-----------------------------------------
-  reg VCLKx2;
-  always @(posedge VCLKx4) begin
-    VCLKx2 <= ~VCLKx2;
-  end
-
-  reg VCLK;
-  always @(posedge VCLKx2) begin
-    VCLK <= ~VCLK;
-  end
+  // A pixel is four CLK24M clocks. HPOS/VPOS (in HVGEN) and the background
+  // colour step at PHASE 0. POUT latches at PHASE 2: the colour PROM below now
+  // reads on a rising edge, a clock later than the falling edge it used to,
+  // and PHASE 2 is the latch that still pairs each pixel's background colour
+  // with the sprite colour it was mixed with.
+  assign PCLK_EN = (PHASE == 2'd0);
+  wire POUT_EN = (PHASE == 2'd2);
 
   //-----------------------------------------
   //  BG scroll registers
@@ -51,12 +49,14 @@ module NRX_VIDEO (
   reg [7:0] BGHSCR;
   reg [7:0] BGVSCR;
 
-  always @(posedge CPUCLK) begin
-    if ((CPUADDR == 16'hA130) & CPUME & CPUWE) begin
-      BGHSCR <= CPUDI - 3;
-    end
-    if ((CPUADDR == 16'hA140) & CPUME & CPUWE) begin
-      BGVSCR <= CPUDI;
+  always @(posedge CLK24M) begin
+    if (CPUEN) begin
+      if ((CPUADDR == 16'hA130) & CPUME & CPUWE) begin
+        BGHSCR <= CPUDI - 3;
+      end
+      if ((CPUADDR == 16'hA140) & CPUME & CPUWE) begin
+        BGVSCR <= CPUDI;
+      end
     end
   end
 
@@ -64,27 +64,24 @@ module NRX_VIDEO (
   //-----------------------------------------
   //  HV
   //-----------------------------------------
-  wire [8:0] BGHPOS = HPOS + { 1'b0, BGHSCR };
-  wire [8:0] BGVPOS = VPOS + { 1'b0, BGVSCR };
+  wire [8:0] BGHPOS = HPOS + {1'b0, BGHSCR};
+  wire [8:0] BGVPOS = VPOS + {1'b0, BGVSCR};
 
-  wire oHB = ( HPOS > 288 ) ? 1 : 0;
-  wire oVB = ( VPOS > 224 ) ? 1 : 0;
+  wire oHB = (HPOS > 288) ? 1 : 0;
+  wire oVB = (VPOS > 224) ? 1 : 0;
 
 
   //----------------------------------------
   //  VideoRAM Scanner
   //----------------------------------------
-  wire    BF = ( HPOS >= 224 );
-  wire [8:0]  HP = ( BF ? HPOS : BGHPOS );
-  wire [8:0]  VP = ( BF ? VPOS : BGVPOS ) + 9'd16;
+  wire BF = (HPOS >= 224);
+  wire [8:0] HP = (BF ? HPOS : BGHPOS);
+  wire [8:0] VP = (BF ? VPOS : BGVPOS) + 9'd16;
 
   wire [10:0] SPRAADRS;
-  wire [3:0]  ARAMADRS;
+  wire [3:0] ARAMADRS;
 
-  reg [10:0] VRAMADRS;
-  always @(HPOS) begin
-    VRAMADRS <= oHB ? SPRAADRS : BF ? {1'b0, VP[7:3], 2'b00, HP[5:3]} : {1'b1, VP[7:3], HP[7:3]};
-  end
+  wire [10:0] VRAMADRS = oHB ? SPRAADRS : BF ? {1'b0, VP[7:3], 2'b00, HP[5:3]} : {1'b1, VP[7:3], HP[7:3]};
 
   wire [7:0] CHRC;
   wire [7:0] ATTR;
@@ -102,8 +99,9 @@ module NRX_VIDEO (
   assign CPUDO = DTV0 | DTV1;
   assign CPUDT = (~CPUWE) & (CEV0 | CEV1);
 
-  // Hiscore mux
-  wire    wram0_clk = hs_access ? ROMCL : CPUCLK;
+  // Hiscore mux. The hiscore module runs on CLK24M too, so while it has the
+  // port it gets every clock instead of the CPU's T-states.
+  wire    wram0_ce = hs_access | CPUEN;
   wire [10:0] wram0_addr = hs_access ? hs_address[10:0] : CPUADDR[10:0];
   wire    wram0_we = hs_access ? hs_write : (CPUWE & CEV0);
   wire [7:0] wram0_di = hs_access ? hs_data_in : CPUDI;
@@ -113,35 +111,34 @@ module NRX_VIDEO (
   assign V0DO = hs_access ? 8'h00 : wram0_do;
 
   GDPRAM #(11, 8) vram0 (
-      VCLKx4,
-      VRAMADRS,
-      CHRC,
-      wram0_clk,
-      wram0_addr,
-      wram0_we,
-      wram0_di,
-      wram0_do
+      .CL (CLK24M),
+      .AD0(VRAMADRS),
+      .DO0(CHRC),
+      .CE1(wram0_ce),
+      .AD1(wram0_addr),
+      .WE1(wram0_we),
+      .DI1(wram0_di),
+      .DO1(wram0_do)
   );
   GDPRAM #(11, 8) vram1 (
-      VCLKx4,
-      VRAMADRS,
-      ATTR,
-      CPUCLK,
-      CPUADDR[10:0],
-      (CPUWE & CEV1),
-      CPUDI,
-      V1DO
+      .CL (CLK24M),
+      .AD0(VRAMADRS),
+      .DO0(ATTR),
+      .CE1(CPUEN),
+      .AD1(CPUADDR[10:0]),
+      .WE1(CPUWE & CEV1),
+      .DI1(CPUDI),
+      .DO1(V1DO)
   );
-  // trailing comma leaves DO1 explicitly unconnected -- Quartus infers that from
-  // the short port list, Icarus will not elaborate without it
   GDPRAM #(4, 8) aram0 (
-      VCLKx4,
-      ARAMADRS,
-      ARDT,
-      CPUCLK,
-      CPUADDR[3:0],
-      (CPUWE & CEAT),
-      CPUDI,
+      .CL (CLK24M),
+      .AD0(ARAMADRS),
+      .DO0(ARDT),
+      .CE1(CPUEN),
+      .AD1(CPUADDR[3:0]),
+      .WE1(CPUWE & CEAT),
+      .DI1(CPUDI),
+      .DO1()
   );
 
   wire    BGF = ATTR[5];
@@ -158,13 +155,13 @@ module NRX_VIDEO (
 
   wire [7:0]  CHRO;
   DLROM #(12, 8) chrrom (
-      VCLKx4,
-      CHRA,
-      CHRO,
-      ROMCL,
-      ROMAD,
-      ROMDT,
-      ROMEN & (ROMAD[15:12] == 4'h4)
+      .CL (CLK24M),
+      .CE0(1'b1),
+      .AD0(CHRA),
+      .DO0(CHRO),
+      .AD1(ROMAD[11:0]),
+      .DI1(ROMDT),
+      .WE1(ROMEN & (ROMAD[15:12] == 4'h4))
   );
 
 
@@ -174,13 +171,13 @@ module NRX_VIDEO (
   wire [7:0] DROMAD;
   wire [7:0] DROMDT;
   DLROM #(8, 8) dotrom (
-      VCLKx4,
-      DROMAD,
-      DROMDT,
-      ROMCL,
-      ROMAD,
-      ROMDT,
-      ROMEN & (ROMAD[15:8] == 8'h50)
+      .CL (CLK24M),
+      .CE0(1'b1),
+      .AD0(DROMAD),
+      .DO0(DROMDT),
+      .AD1(ROMAD[7:0]),
+      .DI1(ROMDT),
+      .WE1(ROMEN & (ROMAD[15:8] == 8'h50))
   );
 
 
@@ -190,13 +187,15 @@ module NRX_VIDEO (
   wire [5:0] BGPL = ATTR[5:0];
   reg  [7:0] BGCOL;
 
-  always @(posedge VCLK) begin
-    case (HP[1:0] ^ {2{BGFX}})
-      2'b00: BGCOL <= {BGPL, CHRO[4], CHRO[0]};
-      2'b01: BGCOL <= {BGPL, CHRO[5], CHRO[1]};
-      2'b10: BGCOL <= {BGPL, CHRO[6], CHRO[2]};
-      2'b11: BGCOL <= {BGPL, CHRO[7], CHRO[3]};
-    endcase
+  always @(posedge CLK24M) begin
+    if (PCLK_EN) begin
+      case (HP[1:0] ^ {2{BGFX}})
+        2'b00: BGCOL <= {BGPL, CHRO[4], CHRO[0]};
+        2'b01: BGCOL <= {BGPL, CHRO[5], CHRO[1]};
+        2'b10: BGCOL <= {BGPL, CHRO[6], CHRO[2]};
+        2'b11: BGCOL <= {BGPL, CHRO[7], CHRO[3]};
+      endcase
+    end
   end
 
 
@@ -205,19 +204,20 @@ module NRX_VIDEO (
   //----------------------------------------
   wire [8:0] SPCOL;
   NRX_SPRITE speng (
-      VCLKx4,
-      oHB,
-      HPOS,
-      VPOS,
-      SPRAADRS,
-      {ATTR, CHRC},
-      ARAMADRS,
-      ARDT,
-      SPCHRADR,
-      CHRO,
-      DROMAD,
-      DROMDT,
-      SPCOL
+      .CLK24M  (CLK24M),
+      .PHASE   (PHASE),
+      .HBLK    (oHB),
+      .HPOS    (HPOS),
+      .VPOS    (VPOS),
+      .SPRAADRS(SPRAADRS),
+      .SPRADATA({ATTR, CHRC}),
+      .ARAMADRS(ARAMADRS),
+      .ARAMDATA(ARDT),
+      .SPCHRADR(SPCHRADR),
+      .SPCHRDAT(CHRO),
+      .DROMAD  (DROMAD),
+      .DROMDT  (DROMDT),
+      .SPCOL   (SPCOL)
   );
 
 
@@ -230,33 +230,32 @@ module NRX_VIDEO (
   wire [7:0] OUTCOL = (bBGOPAQUE | bSPTRANSP) ? BGCOL : SPCOL[7:0];
   wire [3:0] CLUT;
   DLROM #(8, 4) colorlt (
-      ~VCLKx4,
-      OUTCOL,
-      CLUT,
-      ROMCL,
-      ROMAD,
-      ROMDT,
-      ROMEN & (ROMAD[15:8] == 8'h52)
+      .CL (CLK24M),
+      .CE0(1'b1),
+      .AD0(OUTCOL),
+      .DO0(CLUT),
+      .AD1(ROMAD[7:0]),
+      .DI1(ROMDT[3:0]),
+      .WE1(ROMEN & (ROMAD[15:8] == 8'h52))
   );
 
   wire [4:0] PALA = SPCOL[8] ? SPCOL[4:0] : {1'b0, CLUT};
   wire [7:0] PALO;
   DLROM #(5, 8) palette (
-      VCLKx4,
-      PALA,
-      PALO,
-      ROMCL,
-      ROMAD,
-      ROMDT,
-      ROMEN & (ROMAD[15:5] == {8'h53, 3'b000})
+      .CL (CLK24M),
+      .CE0(1'b1),
+      .AD0(PALA),
+      .DO0(PALO),
+      .AD1(ROMAD[4:0]),
+      .DI1(ROMDT),
+      .WE1(ROMEN & (ROMAD[15:5] == {8'h53, 3'b000}))
   );
 
 
   //----------------------------------------
   //  Color output
   //----------------------------------------
-  always @(posedge PCLK) POUT <= PALO;
-  assign PCLK = VCLK;
+  always @(posedge CLK24M) if (POUT_EN) POUT <= PALO;
 
 
 endmodule

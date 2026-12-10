@@ -792,7 +792,7 @@ module core_top (
 
   // ---- game instance + external HVGEN video-timing generator ----
   wire [8:0] rx_hpos, rx_vpos;
-  wire        rx_pclk;
+  wire        rx_pclk_en;
   wire [ 7:0] rx_pout;
   wire [ 7:0] rx_snd;
   wire [11:0] rx_orgb;
@@ -802,9 +802,9 @@ module core_top (
       .RESET (game_reset),
       .CLK24M(clk_core_24576),
 
-      .HP  (rx_hpos),
-      .VP  (rx_vpos),
-      .PCLK(rx_pclk),
+      .HP(rx_hpos),
+      .VP(rx_vpos),
+      .PCLK_EN(rx_pclk_en),
       .POUT(rx_pout),
 
       .SND(rx_snd),
@@ -815,7 +815,6 @@ module core_top (
 
       .LAMP(),
 
-      .ROMCL(clk_core_24576),
       .ROMAD(ioctl_addr[15:0]),
       .ROMDT(ioctl_dout),
       .ROMEN(ioctl_wr),
@@ -832,7 +831,8 @@ module core_top (
   HVGEN hvgen (
       .HPOS(rx_hpos),
       .VPOS(rx_vpos),
-      .PCLK(rx_pclk),
+      .CLK(clk_core_24576),
+      .PCLK_EN(rx_pclk_en),
       // POUT is the raw Namco palette PROM byte, BBGGGRRR, driving a resistor
       // DAC on the board. Widen each channel to a nibble by REPLICATING its top
       // bits, not by padding with zeros -- padding never reaches full scale, so
@@ -854,8 +854,8 @@ module core_top (
 
 
   // video output to the APF scaler, generated in the 6.144 MHz pixel-clock domain.
-  // The game (via HVGEN) produces its picture on its own PCLK (= CLK24M/4). Because the
-  // 6.144 MHz output clock and CLK24M come from the same PLL, that crossing is
+  // The game (via HVGEN) steps one pixel every fourth clk_core_24576 clock. Because the
+  // 6.144 MHz output clock and clk_core_24576 come from the same PLL, that crossing is
   // synchronous (constant phase) and timed by STA, so a single resample register is safe.
 
   assign video_rgb_clock = clk_core_6144;
@@ -1213,7 +1213,7 @@ module core_top (
       .CHROMA_MUL(0),
       .PALFLAG(PALFLAG),
       //Video SVGA Scandoubler interface
-      .ce_pix(rx_pclk),
+      .ce_pix(rx_pclk_en),
       .scandoubler(1'b1),  //logic for disable/enable the scandoubler
       //SNAC interface
       .p1_btn_state(p1_btn_CK),

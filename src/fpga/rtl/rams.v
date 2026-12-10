@@ -1,37 +1,16 @@
-
-module LINEBUF1024_9 (
-    input    CL0,
-    input  [9:0] AD0,
-    input    WE0,
-    output [8:0] DO0,
-
-    input    CL1,
-    input  [9:0] AD1,
-    input    WE1,
-    input  [8:0] DI1
-);
-
-  LINEBUF lbcore (
-      .clock_a(CL0),
-      .address_a(AD0),
-      .data_a(9'h0),
-      .wren_a(WE0),
-      .q_a(DO0),
-
-      .clock_b(CL1),
-      .address_b(AD1),
-      .data_b(DI1),
-      .wren_b(WE1)
-  );
-
-endmodule
+// Memory primitives for the game. Every port runs on the one game clock, CL
+// (CLK24M), and a port's CE says which clocks it acts on, so a RAM the CPU
+// owns only moves on the CPU's T-states. Reads are registered: data appears
+// one enabled clock after the address.
 
 
+// Single-port RAM.
 module GSPRAM #(
     parameter AW,
     parameter DW
 ) (
     input                 CL,
+    input                 CE,
     input      [(AW-1):0] AD,
     input                 WE,
     input      [(DW-1):0] DI,
@@ -41,22 +20,28 @@ module GSPRAM #(
   reg [(DW-1):0] core[0:((2**AW)-1)];
 
   always @(posedge CL) begin
-    DO <= core[AD];
-    if (WE) core[AD] <= DI;
+    if (CE) begin
+      DO <= core[AD];
+      if (WE) core[AD] <= DI;
+    end
   end
 
 endmodule
 
 
+// Dual-port RAM: port 0 reads every clock (the video side), port 1 reads and
+// writes on CE1 (the CPU side). Both ports return the old data on a write.
+// Quartus builds this as two simple dual-port M10Ks sharing the write port;
+// returning the written data instead would put port 1's read in logic.
 module GDPRAM #(
     parameter AW,
     parameter DW
 ) (
-    input                 CL0,
+    input                 CL,
     input      [(AW-1):0] AD0,
     output reg [(DW-1):0] DO0,
 
-    input                 CL1,
+    input                 CE1,
     input      [(AW-1):0] AD1,
     input                 WE1,
     input      [(DW-1):0] DI1,
@@ -65,25 +50,33 @@ module GDPRAM #(
 
   reg [(DW-1):0] core[0:((2**AW)-1)];
 
-  always @(posedge CL0) DO0 <= core[AD0];
-  always @(posedge CL1) begin
-    DO1 <= core[AD1];
-    if (WE1) core[AD1] <= DI1;
+  always @(posedge CL) DO0 <= core[AD0];
+
+  always @(posedge CL) begin
+    if (CE1) begin
+      DO1 <= core[AD1];
+      if (WE1) core[AD1] <= DI1;
+    end
   end
 
 endmodule
 
 
+// Sprite line buffer. Port 0 reads on CE0, and on a clock with WE0 also set it
+// clears the address instead, returning 0. Port 1 writes on CE1. CE0 and CE1
+// must never be high together: the two writes share the one write port of a
+// simple dual-port M10K, which is what Quartus infers when only one port reads.
 module GLINEBUF #(
     parameter AW,
     parameter DW
 ) (
-    input                 CL0,
-    input      [(AW-1):0] AD0,
-    input                 WE0,
-    output reg [(DW-1):0] DO0,
+    input             CL,
+    input             CE0,
+    input  [(AW-1):0] AD0,
+    input             WE0,
+    output [(DW-1):0] DO0,
 
-    input            CL1,
+    input            CE1,
     input [(AW-1):0] AD1,
     input            WE1,
     input [(DW-1):0] DI1
@@ -91,24 +84,37 @@ module GLINEBUF #(
 
   reg [(DW-1):0] core[0:((2**AW)-1)];
 
-  always @(posedge CL0) begin
-    DO0 <= core[AD0];
-    if (WE0) core[AD0] <= 0;
+  wire we = CE0 ? WE0 : (CE1 & WE1);
+  wire [(AW-1):0] wa = CE0 ? AD0 : AD1;
+  wire [(DW-1):0] wd = CE0 ? {DW{1'b0}} : DI1;
+
+  always @(posedge CL) if (we) core[wa] <= wd;
+
+  reg [(DW-1):0] q;
+  reg            cleared;
+
+  always @(posedge CL) begin
+    if (CE0) begin
+      q <= core[AD0];
+      cleared <= WE0;
+    end
   end
-  always @(posedge CL1) if (WE1) core[AD1] <= DI1;
+
+  assign DO0 = cleared ? {DW{1'b0}} : q;
 
 endmodule
 
 
+// ROM loaded at boot: port 1 writes the downloaded image, port 0 reads on CE0.
 module DLROM #(
     parameter AW,
     parameter DW
 ) (
-    input                 CL0,
+    input                 CL,
+    input                 CE0,
     input      [(AW-1):0] AD0,
     output reg [(DW-1):0] DO0,
 
-    input            CL1,
     input [(AW-1):0] AD1,
     input [(DW-1):0] DI1,
     input            WE1
@@ -116,9 +122,7 @@ module DLROM #(
 
   reg [(DW-1):0] core[0:((2**AW)-1)];
 
-  always @(posedge CL0) DO0 <= core[AD0];
-  always @(posedge CL1) if (WE1) core[AD1] <= DI1;
+  always @(posedge CL) if (CE0) DO0 <= core[AD0];
+  always @(posedge CL) if (WE1) core[AD1] <= DI1;
 
 endmodule
-
-

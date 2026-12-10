@@ -14,10 +14,6 @@
 //  $8064-$8067 then $8060-$8063 rather than straight up from $8060. Both cost
 //  a hardware pass to learn, so they are pinned down here rather than left to
 //  a comment.
-//
-//  NOTE: VCLK, VCLKx2 and the sprite engine's clkcnt have no initial value
-//  and no reset; under Icarus they stay X forever. Forced below to the zero
-//  the hardware powers up with, same as tb_nrx_video.
 //============================================================================
 module tb_nrx_hiscore;
 
@@ -47,9 +43,10 @@ module tb_nrx_hiscore;
   reg clk = 0;
   always #20.345 clk = ~clk;  // 24.576 MHz
 
-  reg [3:0] cdiv = 0;
-  always @(posedge clk) cdiv <= cdiv + 4'd1;
-  wire        cpuclk = cdiv[2];  // stand-in for CCLK, master / 8
+  // fpga_NRX's TICK[2:0], and the CPU T-state it picks out of it
+  reg [2:0] tick = 0;
+  always @(posedge clk) tick <= tick + 3'd1;
+  wire        cpuen = (tick == 3'd3);
 
   reg         reset = 1'b1;
   reg         loading = 1'b0;
@@ -84,19 +81,19 @@ module tb_nrx_hiscore;
   );
 
   NRX_VIDEO vid (
-      .VCLKx4(clk),
+      .CLK24M(clk),
+      .PHASE(tick[1:0]),
       .HPOSi(9'h0),
       .VPOSi(9'h0),
-      .PCLK(),
+      .PCLK_EN(),
       .POUT(),
-      .CPUCLK(cpuclk),
+      .CPUEN(cpuen),
       .CPUADDR(16'h0),
       .CPUDI(8'h0),
       .CPUDO(),
       .CPUME(1'b0),
       .CPUWE(1'b0),
       .CPUDT(),
-      .ROMCL(clk),
       .ROMAD(16'h0),
       .ROMDT(8'h0),
       .ROMEN(1'b0),
@@ -139,19 +136,19 @@ module tb_nrx_hiscore;
   );
 
   NRX_VIDEO vid2 (
-      .VCLKx4(clk),
+      .CLK24M(clk),
+      .PHASE(tick[1:0]),
       .HPOSi(9'h0),
       .VPOSi(9'h0),
-      .PCLK(),
+      .PCLK_EN(),
       .POUT(),
-      .CPUCLK(cpuclk),
+      .CPUEN(cpuen),
       .CPUADDR(16'h0),
       .CPUDI(8'h0),
       .CPUDO(),
       .CPUME(1'b0),
       .CPUWE(1'b0),
       .CPUDT(),
-      .ROMCL(clk),
       .ROMAD(16'h0),
       .ROMDT(8'h0),
       .ROMEN(1'b0),
@@ -192,19 +189,19 @@ module tb_nrx_hiscore;
   );
 
   NRX_VIDEO vid3 (
-      .VCLKx4(clk),
+      .CLK24M(clk),
+      .PHASE(tick[1:0]),
       .HPOSi(9'h0),
       .VPOSi(9'h0),
-      .PCLK(),
+      .PCLK_EN(),
       .POUT(),
-      .CPUCLK(cpuclk),
+      .CPUEN(cpuen),
       .CPUADDR(16'h0),
       .CPUDI(8'h0),
       .CPUDO(),
       .CPUME(1'b0),
       .CPUWE(1'b0),
       .CPUDT(),
-      .ROMCL(clk),
       .ROMAD(16'h0),
       .ROMDT(8'h0),
       .ROMEN(1'b0),
@@ -247,19 +244,19 @@ module tb_nrx_hiscore;
   );
 
   NRX_VIDEO vid4 (
-      .VCLKx4(clk),
+      .CLK24M(clk),
+      .PHASE(tick[1:0]),
       .HPOSi(9'h0),
       .VPOSi(9'h0),
-      .PCLK(),
+      .PCLK_EN(),
       .POUT(),
-      .CPUCLK(cpuclk),
+      .CPUEN(cpuen),
       .CPUADDR(16'h0),
       .CPUDI(8'h0),
       .CPUDO(),
       .CPUME(1'b0),
       .CPUWE(1'b0),
       .CPUDT(),
-      .ROMCL(clk),
       .ROMAD(16'h0),
       .ROMDT(8'h0),
       .ROMEN(1'b0),
@@ -291,14 +288,21 @@ module tb_nrx_hiscore;
   reg     [63:0] got;
   reg            tgl_before;
 
+  // Backdoor access to the panel row, on a falling edge so it never races the
+  // RAM's own read on the rising one. A load waits for hs to sit between
+  // passes: the game's own writes can't land mid-pass, because the pass holds
+  // the CPU, so a row torn between two reads is not a case the board has.
   task load_row(input [63:0] r);
     begin
+      @(negedge clk);
+      while (hs.state !== 3'd0) @(negedge clk);
       for (i = 0; i < 8; i = i + 1) vid.vram0.core[11'h060+i] = r[i*8+:8];
     end
   endtask
 
   task read_row;
     begin
+      @(negedge clk);
       got = 64'd0;
       for (i = 0; i < 8; i = i + 1) got[i*8+:8] = vid.vram0.core[11'h060+i];
     end
@@ -331,20 +335,6 @@ module tb_nrx_hiscore;
 
   initial begin
     $display("NRX_HISCORE");
-
-    // power-up state the hardware gives us but the RTL does not declare
-    vid.VCLK = 1'b0;
-    vid.VCLKx2 = 1'b0;
-    vid.speng.clkcnt = 2'b00;
-    vid2.VCLK = 1'b0;
-    vid2.VCLKx2 = 1'b0;
-    vid2.speng.clkcnt = 2'b00;
-    vid3.VCLK = 1'b0;
-    vid3.VCLKx2 = 1'b0;
-    vid3.speng.clkcnt = 2'b00;
-    vid4.VCLK = 1'b0;
-    vid4.VCLKx2 = 1'b0;
-    vid4.speng.clkcnt = 2'b00;
 
     repeat (4) @(posedge clk);
 

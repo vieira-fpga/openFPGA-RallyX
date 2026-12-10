@@ -4,34 +4,32 @@
 //
 //  The sprite engine does all its work while the beam is off-screen: it walks
 //  the sprite list, then the radar-dot list, then renders into the line
-//  buffer, all on VCLKx2 while HBLK is asserted. If that does not finish
+//  buffer, at twice the pixel rate (X2_RISE) while HBLK is asserted. If that does not finish
 //  before the picture restarts, sprites drop off the right-hand side.
 //
 //  So the number that matters is margin: cycles available in blanking versus
 //  cycles the scan actually consumes. This drives the real HVGEN raster and
 //  the same oHB = (HPOS > 288) that NRX_VIDEO feeds it.
-//
-//  NOTE: clkcnt has no initial value and no reset; forced below to the zero
-//  the hardware powers up with.
 //============================================================================
 module tb_nrx_sprite;
 
   localparam real PIXEL_HZ = 6144000.0;
 
-  reg VCLKx4 = 0;
-  always #20.345 VCLKx4 = ~VCLKx4;  // 24.576 MHz
+  reg CLK24M = 0;
+  always #20.345 CLK24M = ~CLK24M;  // 24.576 MHz
 
-  // PCLK = VCLKx4 / 4, exactly as NRX_VIDEO derives it
-  reg [1:0] pdiv = 0;
-  always @(posedge VCLKx4) pdiv <= pdiv + 1'b1;
-  wire PCLK = pdiv[1];
+  // fpga_NRX's TICK[1:0], and the pixel step NRX_VIDEO takes from it
+  reg [1:0] PHASE = 0;
+  always @(posedge CLK24M) PHASE <= PHASE + 2'd1;
+  wire PCLK_EN = (PHASE == 2'd0);
 
   wire [8:0] HPOSi, VPOSi;
   wire HBLK_hv, VBLK_hv, HSYN, VSYN;
   HVGEN hvgen (
       .HPOS(HPOSi),
       .VPOS(VPOSi),
-      .PCLK(PCLK),
+      .CLK(CLK24M),
+      .PCLK_EN(PCLK_EN),
       .iRGB(12'h0),
       .oRGB(),
       .HBLK(HBLK_hv),
@@ -52,70 +50,72 @@ module tb_nrx_sprite;
   wire [ 8:0] SPCOL;
 
   NRX_SPRITE dut (
-      VCLKx4,
-      oHB,
-      HPOS,
-      VPOS,
-      SPRAADRS,
-      16'h0000,
-      ARAMADRS,
-      8'h00,
-      SPCHRADR,
-      8'h00,
-      DROMAD,
-      8'hFF,
-      SPCOL
+      .CLK24M  (CLK24M),
+      .PHASE   (PHASE),
+      .HBLK    (oHB),
+      .HPOS    (HPOS),
+      .VPOS    (VPOS),
+      .SPRAADRS(SPRAADRS),
+      .SPRADATA(16'h0000),
+      .ARAMADRS(ARAMADRS),
+      .ARAMDATA(8'h00),
+      .SPCHRADR(SPCHRADR),
+      .SPCHRDAT(8'h00),
+      .DROMAD  (DROMAD),
+      .DROMDT  (8'hFF),
+      .SPCOL   (SPCOL)
   );
 
   `include "check.vh"
 
-  real t0, t1, x2_hz, vclk_hz;
+  real t0, t1, x2_hz;
   integer available, consumed, blank_px;
   reg done;
+
+  // Step to the next CLK24M edge the engine acts on.
+  task step;
+    begin
+      while (dut.X2_RISE !== 1'b1) @(negedge CLK24M);
+      @(posedge CLK24M);
+      #1;
+    end
+  endtask
 
   initial begin
     $display("NRX_SPRITE");
 
-    dut.clkcnt = 2'b00;  // power-up state the RTL does not declare
+    repeat (8) @(posedge CLK24M);
 
-    repeat (8) @(posedge VCLKx4);
-
-    // ---- its private dividers ----
-    @(posedge dut.VCLKx2);
+    // ---- the engine's step rate: twice the pixel rate ----
+    step;
     t0 = $realtime;
-    @(posedge dut.VCLKx2);
+    step;
     t1 = $realtime;
     x2_hz = 1.0e9 / (t1 - t0);
-    check_hz("VCLKx2", x2_hz, PIXEL_HZ * 2.0, 200.0);
-
-    @(posedge dut.VCLK);
-    t0 = $realtime;
-    @(posedge dut.VCLK);
-    t1 = $realtime;
-    vclk_hz = 1.0e9 / (t1 - t0);
-    check_hz("VCLK", vclk_hz, PIXEL_HZ, 100.0);
+    check_hz("engine step rate (X2_RISE)", x2_hz, PIXEL_HZ * 2.0, 200.0);
 
     // ---- budget: how wide is blanking? ----
-    // Counted mid-pixel, on the falling edge, so the count is not sensitive to
-    // which side of the oHB transition the sampling edge lands.
+    // Counted mid-pixel, two clocks after the pixel steps, so the count is not
+    // sensitive to which side of the oHB transition the sampling edge lands.
     @(posedge oHB);
     blank_px = 0;
     begin : measure
       forever begin
-        @(negedge PCLK);
+        while (PHASE !== 2'd2) @(posedge CLK24M);
+        @(posedge CLK24M);
         if (oHB !== 1'b1) disable measure;
         blank_px = blank_px + 1;
       end
     end
     check_i("blanking width (pixels)", blank_px, 95);
-    available = blank_px * 2;  // the engine runs at VCLKx2
+    available = blank_px * 2;  // the engine steps twice per pixel
 
     // ---- cost: cycles until the scan walks past the end of both lists ----
     @(posedge oHB);
     consumed = 0;
     done     = 1'b0;
     while (oHB === 1'b1 && !done) begin
-      @(posedge dut.VCLKx2);
+      step;
       consumed = consumed + 1;
       if (SPRAADRS >= 11'h40) done = 1'b1;
     end
@@ -137,8 +137,8 @@ module tb_nrx_sprite;
 
     // ---- and it must be idle again once the picture restarts ----
     @(negedge oHB);
-    @(posedge dut.VCLKx2);
-    @(posedge dut.VCLKx2);
+    step;
+    step;
     check_i("SPRAADRS reset for the next line", SPRAADRS, 11'h14);
 
     report("NRX_SPRITE");

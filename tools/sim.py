@@ -21,17 +21,6 @@ EXTRA_SOURCES = (
     "src/fpga/apf/common.v",
 )
 
-# Quartus's own simulation model for altsyncram, which backs LINEBUF. Found ->
-# the suite tests the real megafunction; not found -> sim/stubs.v supplies a
-# behavioural stand-in instead and we say so.
-ALTERA_MF = "quartus/eda/sim_lib/altera_mf.v"
-QUARTUS_GLOBS = (
-    "C:/intelFPGA_lite/*",
-    "C:/intelFPGA/*",
-    "~/intelFPGA_lite/*",
-    "/opt/intelFPGA_lite/*",
-)
-
 # VHDL half of the suite. Icarus cannot read VHDL, so the T80 testbench runs
 # under GHDL instead. winget puts ghdl.exe outside PATH until the shell is
 # restarted, hence the package-dir glob.
@@ -99,21 +88,6 @@ def find_iverilog(override):
     return Path(found)
 
 
-def find_altera_mf():
-    env = os.environ.get("QUARTUS_ROOTDIR")
-    if env:
-        candidate = Path(env).parent / ALTERA_MF
-        if candidate.is_file():
-            return candidate
-    found = []
-    for pattern in QUARTUS_GLOBS:
-        for install in glob.glob(os.path.expanduser(pattern)):
-            candidate = Path(install) / ALTERA_MF
-            if candidate.is_file():
-                found.append(candidate)
-    return max(found) if found else None
-
-
 def sources(root):
     rtl = root / "src" / "fpga" / "rtl"
     files = sorted(rtl.glob("*.v"))
@@ -127,16 +101,7 @@ def sources(root):
         files.append(path)
 
     files.append(root / "sim" / "stubs.v")
-
-    altera_mf = find_altera_mf()
-    if altera_mf:
-        step(f"altsyncram model: {altera_mf}")
-        files.append(altera_mf)
-        return files, []
-
-    step("altsyncram model not found -- LINEBUF falls back to sim/stubs.v")
-    files = [f for f in files if f.name != "LINEBUF.v"]
-    return files, ["-DLINEBUF_STUB"]
+    return files
 
 
 def find_ghdl(override):
@@ -436,7 +401,7 @@ def discover(sim_dir, only):
     return wanted
 
 
-def run_one(iverilog, bench, srcs, defines, sim_dir, workdir):
+def run_one(iverilog, bench, srcs, sim_dir, workdir):
     vvp_out = workdir / f"{bench.stem}.vvp"
     compile_cmd = [
         str(iverilog),
@@ -447,7 +412,6 @@ def run_one(iverilog, bench, srcs, defines, sim_dir, workdir):
         bench.stem,
         "-o",
         str(vvp_out),
-        *defines,
         str(bench),
         *[str(s) for s in srcs],
     ]
@@ -488,7 +452,7 @@ def simulate(
     else:
         step("Verilator not found, so the T80 model run is skipped")
 
-    srcs, defines = sources(root)
+    srcs = sources(root)
     benches = discover(sim_dir, only)
     step(f"Running {len(benches)} testbench(es)")
     print()
@@ -511,7 +475,7 @@ def simulate(
                     continue
                 ok_run = run_one_vhdl(ghdl, bench, root, Path(tmp), image, max_cycles)
             else:
-                ok_run = run_one(iverilog, bench, srcs, defines, sim_dir, Path(tmp))
+                ok_run = run_one(iverilog, bench, srcs, sim_dir, Path(tmp))
             if ok_run:
                 passed.append(bench.stem)
             else:

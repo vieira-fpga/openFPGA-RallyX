@@ -8,11 +8,10 @@
 # one VCO and stay in a single group so cross-domain paths between them are
 # analyzed rather than false-pathed.
 #
-# The game's internal fabric-divided clocks (Z80/pixel/sprite) are intentionally
-# left to Quartus's defaults, matching MiSTer and every reference openFPGA core.
-# The one game-pixel -> video-clock crossing is same-frequency, same-PLL-source
-# (constant phase); worst-case is a cosmetic artifact, verified on hardware. If
-# one appears, replace the resample with a dual-clock line buffer.
+# The whole game runs on the 24.576 MHz output: its CPU, pixel and sound rates
+# are clock enables, not clocks divided in the fabric, so every path in it is
+# timed against that one clock. Its video crosses to the 6.144 MHz output in
+# core_top's resample register, a same-PLL crossing timed the same way.
 
 set_clock_groups -asynchronous \
  -group { bridge_spiclk } \

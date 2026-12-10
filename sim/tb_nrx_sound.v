@@ -8,13 +8,9 @@
 //
 //        tone = 96000 * freq / 2^20
 //
-//  so the sample rate IS the tuning. This checks the divider chain, the
+//  so the sample rate IS the tuning. This checks the enable rates, the
 //  resulting pitch on all three voices, and that the time-multiplexed wave
 //  ROM refreshes each voice faster than the voice is sampled.
-//
-//  NOTE: `ccnt` and NPSG_WAV's `ad` have no initial value and no reset, so
-//  under Icarus they stay X forever and the clocks never start. They power up
-//  to 0 on Cyclone V; the initial block below forces that same state.
 //============================================================================
 module tb_nrx_sound;
 
@@ -23,15 +19,10 @@ module tb_nrx_sound;
   reg CLK24M = 0;
   always #20.345 CLK24M = ~CLK24M;  // 24.576 MHz
 
-  reg CCLK = 0;
-  integer cdiv = 0;
-  always @(posedge CLK24M) begin  // 24.576 / 8 = 3.072 MHz, as fpga_NRX does
-    cdiv = cdiv + 1;
-    if (cdiv == 4) begin
-      cdiv = 0;
-      CCLK = ~CCLK;
-    end
-  end
+  // fpga_NRX's TICK, and the CPU T-state it picks out of it
+  reg [7:0] TICK = 8'd0;
+  always @(posedge CLK24M) TICK <= TICK + 8'd1;
+  wire CPUEN = (TICK[2:0] == 3'd3);
 
   reg RESET = 1;
   reg [4:0] AD = 0;
@@ -41,14 +32,14 @@ module tb_nrx_sound;
 
   NRX_SOUND dut (
       .CLK24M(CLK24M),
-      .CCLK(CCLK),
+      .TICK(TICK),
+      .CPUEN(CPUEN),
       .RESET(RESET),
       .SND(SND),
       .AD(AD),
       .DI(DI),
       .WR(WR),
       .BANG(1'b0),
-      .ROMCL(CLK24M),
       .ROMAD(16'h0),
       .ROMDT(8'h0),
       .ROMEN(1'b0)
@@ -59,13 +50,27 @@ module tb_nrx_sound;
   real t0, t1, sclk_hz, x8_hz;
   integer i;
 
+  // Step to the next CLK24M edge enable `k` is high for.
+  localparam integer CPU = 0, SAMPLE = 1, WAVE = 2;
+  wire [2:0] ens = {dut.WAV_WR_EN, dut.SCLK_EN, dut.CPUEN};
+
+  task step(input integer k);
+    begin
+      while (ens[k] !== 1'b1) @(negedge CLK24M);
+      @(posedge CLK24M);
+      #1;
+    end
+  endtask
+
+  // Hold a register write on the bus for one T-state.
   task wr_reg(input [4:0] a, input [3:0] d);
     begin
-      @(negedge CCLK);
+      @(negedge CLK24M);
       AD = a;
       DI = d;
       WR = 1;
-      @(negedge CCLK);
+      step(CPU);
+      @(negedge CLK24M);
       WR = 0;
     end
   endtask
@@ -85,35 +90,28 @@ module tb_nrx_sound;
   initial begin
     $display("NRX_SOUND");
 
-    // power-up state the hardware gives us but the RTL does not declare
-    dut.ccnt           = 12'd0;
-    dut.waverom.ad     = 8'd0;
-    dut.voice0.counter = 20'd0;
-    dut.voice1.counter = 20'd0;
-    dut.voice2.counter = 20'd0;
-
     // a ramp in waveform slot 0 so the voices produce something to look at
     for (i = 0; i < 32; i = i + 1) dut.waverom.wrom.core[i] = (i < 16) ? i[3:0] : (15 - (i - 16));
 
     repeat (4) @(posedge CLK24M);
     RESET = 0;
 
-    // ---- divider chain ----
-    @(posedge dut.SCLK);
+    // ---- enable rates ----
+    step(SAMPLE);
     t0 = $realtime;
-    @(posedge dut.SCLK);
+    step(SAMPLE);
     t1 = $realtime;
     sclk_hz = 1.0e9 / (t1 - t0);
-    check_hz("sample rate SCLK", sclk_hz, SAMPLE_HZ, 1.0);
+    check_hz("sample rate SCLK_EN", sclk_hz, SAMPLE_HZ, 1.0);
 
-    @(posedge dut.SCLKx8);
+    step(WAVE);
     t0 = $realtime;
-    @(posedge dut.SCLKx8);
+    step(WAVE);
     t1 = $realtime;
     x8_hz = 1.0e9 / (t1 - t0);
-    check_hz("wave-ROM clock SCLKx8", x8_hz, SAMPLE_HZ * 8.0, 8.0);
+    check_hz("wave-ROM step WAV_WR_EN", x8_hz, SAMPLE_HZ * 8.0, 8.0);
 
-    // Each voice is serviced once per 3 SCLKx8 ticks. That per-voice refresh
+    // Each voice is serviced once per 3 wave-ROM steps. That per-voice refresh
     // rate has to beat the sample rate or a voice reads stale wave data.
     check_hz("per-voice wave refresh", x8_hz / 3.0, SAMPLE_HZ * 8.0 / 3.0, 8.0);
     if (x8_hz / 3.0 <= sclk_hz) begin
@@ -148,7 +146,6 @@ module tb_nrx_sound;
     wr_reg(5'h17, 4'h0);
     wr_reg(5'h18, 4'h0);
     wr_reg(5'h19, 4'h1);  // fq1 = 0x1000
-    @(negedge CCLK);
     check_i("f1 = fq1 << 4", dut.f1, 20'h10000);
 
     // and the shift must show up as real pitch: fq1=0x1000 has to sound

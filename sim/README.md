@@ -17,12 +17,12 @@ what it measured rather than just a verdict — the numbers are the point.
 |---|---|
 | `tb_hvgen` | 384x264 raster, 288x224 active, 16.000 kHz line rate, 60.6061 Hz frame rate |
 | `tb_fpga_nrx` | Z80 at 3.072 MHz; frame interrupt on line 224, inside vblank, at 60.606 Hz; IN0/IN1/DSW decode at $A000/$A080/$A100, read unlatched; the NVC285's wait request, on $8000-$FFFF reads in a 2H-high T-state only |
-| `tb_nrx_video` | PCLK at 6.144 MHz, 50% duty; sprite divider holds constant phase against it |
-| `tb_nrx_sprite` | 95-pixel blanking budget, and the sprite scan finishing inside it |
+| `tb_nrx_video` | Pixel enable at 6.144 MHz, one clock wide; POUT latched two clocks after it |
+| `tb_nrx_sprite` | Engine stepping at 12.288 MHz; 95-pixel blanking budget, and the sprite scan finishing inside it |
 | `tb_nrx_sound` | 96.000 kHz WSG sampling; pitch = 96000 x freq / 2^20; wave ROM outruns sampling |
 | `tb_nrx_bang` | 2000.000 Hz noise clock, 3584-tick burst = 1.792 s |
 | `tb_pocket_i2s` | MCLK 12.288 MHz, SCLK 3.072 MHz, LRCK 48.000 kHz, 64 bit clocks per frame |
-| `tb_rams` | One-clock registered read latency on every memory primitive |
+| `tb_rams` | One-clock registered read latency on every memory primitive, and each port holding while its enable is low |
 | `tb_t80_timing` | Z80 instruction cycle counts — T-states per unprefixed instruction, measured M1-to-M1 |
 | `tb_t80_prefixed` | T-states for the CB/ED/DD/FD instructions the game uses — LDIR 21/16, IX/IY, `DD CB` |
 | `tb_t80_interrupt` | Mode 0 interrupt acknowledge: the EI shadow, the vector taken off the bus, RST 30h, 13 T-states |
@@ -33,11 +33,13 @@ what it measured rather than just a verdict — the numbers are the point.
 
 ## Two things you need to know
 
-**The clock dividers have no initial value and no reset.** `_CCLK`,
-`VCLKx2`/`VCLK`, `clkcnt`, `ccnt` and NPSG_WAV's `ad` all power up to 0 on
-Cyclone V, but under Icarus they stay X forever and the clocks never start — the
-module just looks dead. Every testbench here opens with an `initial` block
-forcing them to 0. Copy that pattern for any new one.
+**The game has one clock.** Everything in `rtl/` runs on the 24.576 MHz
+`CLK24M`. `fpga_NRX` counts its clocks in `TICK`, and each slower part acts only
+on the clocks its enable picks out of it: the CPU's `CCLK_EN`, the pixel's
+`PCLK_EN`, the sound's `SCLK_EN`. A bench that instantiates a module below
+`fpga_NRX`, such as `NRX_VIDEO` or `NRX_SOUND`, drives `PHASE` or `TICK` from a
+counter of its own, as `tb_nrx_video` does. To step a bench to the clock an
+enable acts on, wait for the enable on a falling edge, then take the rising one.
 
 **The Z80 runs under GHDL, not Icarus.** `T80s` is VHDL, so the `tb_t80_*`
 benches live in `sim/vhdl/` and `tools/sim.py` routes them to GHDL automatically. If GHDL
@@ -103,12 +105,6 @@ reaches MEMPTR and SCF/CCF, which zex does not. Budget an afternoon: one
 entry, `aluop a,<b,c,d,e,h,l,(hl),a>`, is 20 billion T-states in each of
 zexdoc, zexall and the test ROM, two to three hours on a core of its own. On a
 machine with a core per entry, everything else is done inside the first hour.
-
-`LINEBUF` is the better case: it wraps an `altsyncram` megafunction, and
-`tools/sim.py` compiles Quartus's own simulation model
-(`quartus/eda/sim_lib/altera_mf.v`) so the real thing is under test. Only if
-that model cannot be found does it fall back to the behavioural stand-in in
-`stubs.v`, and it says so when it does.
 
 ## Not covered
 

@@ -1,8 +1,10 @@
 /**************************************************************
     FPGA New Rally-X (Sound Part)
 ***************************************************************/
+// One voice: steps its phase counter and scales the wave sample on each EN.
 module NPSG_VOICE (
     input        clk,
+    input        en,
     output [3:0] out,
 
     input [19:0] freq,
@@ -20,15 +22,21 @@ module NPSG_VOICE (
   assign out = outreg0[7:4];
 
   always @(posedge clk) begin
-    outreg0 = ({4'b0000, wavedata} * {4'b0000, vol});
-    counter <= counter + freq;
+    if (en) begin
+      outreg0 <= ({4'b0000, wavedata} * {4'b0000, vol});
+      counter <= counter + freq;
+    end
   end
 
 endmodule
 
 
+// Wave ROM shared by the three voices in turn: reads on RD_EN, and on WR_EN
+// takes the byte read and moves on to the next voice's address.
 module NPSG_WAV (
     input clk,
+    input rd_en,
+    input wr_en,
     input [7:0] a0,
     input [7:0] a1,
     input [7:0] a2,
@@ -37,7 +45,6 @@ module NPSG_WAV (
     output reg [3:0] d1,
     output reg [3:0] d2,
 
-    input    ROMCL,
     input  [7:0] ROMAD,
     input  [3:0] ROMDT,
     input    ROMEN
@@ -45,37 +52,38 @@ module NPSG_WAV (
 
   reg  [1:0] ph = 0;
 
-  reg  [7:0] ad;
+  reg  [7:0] ad = 8'd0;
   wire [3:0] dt;
   DLROM #(8, 4) wrom (
-      clk,
-      ad,
-      dt,
-      ROMCL,
-      ROMAD,
-      ROMDT,
-      ROMEN
+      .CL (clk),
+      .CE0(rd_en),
+      .AD0(ad),
+      .DO0(dt),
+      .AD1(ROMAD),
+      .DI1(ROMDT),
+      .WE1(ROMEN)
   );
 
-  always @(negedge clk) begin
-    case (ph)
-      0: begin
-        d2 <= dt;
-        ad <= a0;
-        ph <= 1;
-      end
-      1: begin
-        d0 <= dt;
-        ad <= a1;
-        ph <= 2;
-      end
-      2: begin
-        d1 <= dt;
-        ad <= a2;
-        ph <= 0;
-      end
-      default: ;
-    endcase
+  always @(posedge clk) begin
+    if (wr_en)
+      case (ph)
+        0: begin
+          d2 <= dt;
+          ad <= a0;
+          ph <= 1;
+        end
+        1: begin
+          d0 <= dt;
+          ad <= a1;
+          ph <= 2;
+        end
+        2: begin
+          d1 <= dt;
+          ad <= a2;
+          ph <= 0;
+        end
+        default: ;
+      endcase
   end
 
 endmodule
@@ -83,7 +91,8 @@ endmodule
 
 module NRX_SOUND (
     input            CLK24M,
-    input            CCLK,
+    input      [7:0] TICK,    // CLK24M clock count, from fpga_NRX
+    input            CPUEN,   // CPU T-state enable
     input            RESET,
     output reg [7:0] SND,
 
@@ -93,32 +102,33 @@ module NRX_SOUND (
 
     input BANG,
 
-    input    ROMCL,
     input [15:0] ROMAD,
     input  [7:0] ROMDT,
     input    ROMEN
 );
 
-  reg [11:0] ccnt;
-  always @(posedge CLK24M) ccnt <= ccnt + 1;
-
-  wire SCLKx8 = ccnt[4];
-  wire SCLK = ccnt[7];
+  // The voices step at 96 kHz, CLK24M / 256. The wave ROM runs eight times
+  // faster, reading at mid-period and handing over at the end, where the old
+  // 768 kHz clock divided from CLK24M rose and fell.
+  wire SCLK_EN = (TICK == 8'd127);
+  wire WAV_RD_EN = (TICK[4:0] == 5'd15);
+  wire WAV_WR_EN = (TICK[4:0] == 5'd31);
 
   wire [7:0] wa0, wa1, wa2;
   wire [3:0] wd0, wd1, wd2;
   NPSG_WAV waverom (
-      SCLKx8,
-      wa0,
-      wa1,
-      wa2,
-      wd0,
-      wd1,
-      wd2,
-      ROMCL,
-      ROMAD[7:0],
-      ROMDT[3:0],
-      ROMEN & (ROMAD[15:8] == 8'h51)
+      .clk  (CLK24M),
+      .rd_en(WAV_RD_EN),
+      .wr_en(WAV_WR_EN),
+      .a0   (wa0),
+      .a1   (wa1),
+      .a2   (wa2),
+      .d0   (wd0),
+      .d1   (wd1),
+      .d2   (wd2),
+      .ROMAD(ROMAD[7:0]),
+      .ROMDT(ROMDT[3:0]),
+      .ROMEN(ROMEN & (ROMAD[15:8] == 8'h51))
   );
 
   wire [5:0] bang_out;
@@ -140,37 +150,42 @@ module NRX_SOUND (
   wire [3:0] o0, o1, o2;
 
   NPSG_VOICE voice0 (
-      SCLK,
-      o0,
-      f0,
-      v0,
-      n0,
-      wa0,
-      wd0
+      .clk     (CLK24M),
+      .en      (SCLK_EN),
+      .out     (o0),
+      .freq    (f0),
+      .vol     (v0),
+      .vn      (n0),
+      .waveaddr(wa0),
+      .wavedata(wd0)
   );
   NPSG_VOICE voice1 (
-      SCLK,
-      o1,
-      f1,
-      v1,
-      n1,
-      wa1,
-      wd1
+      .clk     (CLK24M),
+      .en      (SCLK_EN),
+      .out     (o1),
+      .freq    (f1),
+      .vol     (v1),
+      .vn      (n1),
+      .waveaddr(wa1),
+      .wavedata(wd1)
   );
   NPSG_VOICE voice2 (
-      SCLK,
-      o2,
-      f2,
-      v2,
-      n2,
-      wa2,
-      wd2
+      .clk     (CLK24M),
+      .en      (SCLK_EN),
+      .out     (o2),
+      .freq    (f2),
+      .vol     (v2),
+      .vn      (n2),
+      .waveaddr(wa2),
+      .wavedata(wd2)
   );
 
-  always @(posedge SCLK) SND <= {2'b0, bang_out} + {4'b0000, o0} + {4'b0000, o1} + {4'b0000, o2};
+  always @(posedge CLK24M)
+    if (SCLK_EN)
+      SND <= {2'b0, bang_out} + {4'b0000, o0} + {4'b0000, o1} + {4'b0000, o2};
 
-  always @(posedge CCLK) begin
-    if (WR)
+  always @(posedge CLK24M) begin
+    if (CPUEN & WR)
       case (AD)
 
         5'h05: n0 <= DI[2:0];

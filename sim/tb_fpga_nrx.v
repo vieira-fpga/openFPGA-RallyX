@@ -8,7 +8,7 @@
 //  it has to land on the raster's 60.6061 Hz, not merely "about 60".
 //
 //  HVGEN is wired up exactly as core_top does it, so this measures the real
-//  closed loop: fpga_NRX drives PCLK, HVGEN counts it, and the resulting
+//  closed loop: fpga_NRX drives PCLK_EN, HVGEN counts it, and the resulting
 //  HP/VP feed the vblank strobe back into the CPU glue.
 //
 //  It also pins the controller/switch read path: which address returns which
@@ -20,10 +20,8 @@
 //  writes, refresh and I/O never wait.
 //
 //  T80s is VHDL and stubbed out (see stubs.v) -- what is under test is the
-//  clock divider, the interrupt raster position and the bus glue, not the CPU.
-//
-//  NOTE: the divider regs have no initial value and no reset; forced below to
-//  the zero the hardware powers up with.
+//  CPU's clock enable, the interrupt raster position and the bus glue, not the
+//  CPU.
 //============================================================================
 module tb_fpga_nrx;
 
@@ -44,7 +42,7 @@ module tb_fpga_nrx;
   reg [7:0] ctr2_r = 8'hFF;
 
   wire [8:0] HP, VP;
-  wire PCLK;
+  wire PCLK_EN;
   wire [7:0] POUT, SND;
   wire [ 1:0] LAMP;
   wire [11:0] oRGB;
@@ -55,14 +53,13 @@ module tb_fpga_nrx;
       .CLK24M(CLK24M),
       .HP(HP),
       .VP(VP),
-      .PCLK(PCLK),
+      .PCLK_EN(PCLK_EN),
       .POUT(POUT),
       .SND(SND),
       .DSW(dsw_r),
       .CTR1(ctr1_r),
       .CTR2(ctr2_r),
       .LAMP(LAMP),
-      .ROMCL(CLK24M),
       .ROMAD(16'h0),
       .ROMDT(8'h0),
       .ROMEN(1'b0),
@@ -77,7 +74,8 @@ module tb_fpga_nrx;
   HVGEN hvgen (
       .HPOS(HP),
       .VPOS(VP),
-      .PCLK(PCLK),
+      .CLK(CLK24M),
+      .PCLK_EN(PCLK_EN),
       .iRGB(12'h0),
       .oRGB(oRGB),
       .HBLK(HBLK),
@@ -88,8 +86,8 @@ module tb_fpga_nrx;
 
   `include "check.vh"
 
-  real t0, t1, thigh, cclk_hz, x2_hz, duty, frame_hz;
-  integer in_blank;
+  real t0, t1, cclk_hz, frame_hz;
+  integer in_blank, width;
 
   task check_b(input [511:0] what, input [7:0] got, input [7:0] want);
     begin
@@ -154,16 +152,21 @@ module tb_fpga_nrx;
     end
   endtask
 
-  // Step to the next T-state whose 2H level is `level`. h2 changes on the CPU
-  // clock's rising edge, the start of a T-state, and holds for the whole of it.
+  // Step to the start of the next T-state: the CLK24M edge CCLK_EN is high for.
+  task tstate;
+    begin
+      while (dut.CCLK_EN !== 1'b1) @(negedge CLK24M);
+      @(posedge CLK24M);
+      #1;
+    end
+  endtask
+
+  // Step to the next T-state whose 2H level is `level`. h2 changes at the start
+  // of a T-state and holds for the whole of it.
   task tstate_2h(input level);
     begin
-      @(posedge dut.CCLK);
-      #1;
-      if (dut.h2 !== level) begin
-        @(posedge dut.CCLK);
-        #1;
-      end
+      tstate;
+      if (dut.h2 !== level) tstate;
     end
   endtask
 
@@ -179,39 +182,25 @@ module tb_fpga_nrx;
   initial begin
     $display("fpga_NRX");
 
-    // power-up state the hardware gives us but the RTL does not declare
-    dut._CCLK              = 3'd0;
-    dut.video.VCLK         = 1'b0;
-    dut.video.VCLKx2       = 1'b0;
-    dut.video.speng.clkcnt = 2'b00;
-    dut.sound.ccnt         = 12'd0;
-    dut.sound.waverom.ad   = 8'd0;
-
     repeat (8) @(posedge CLK24M);
     RESET = 0;
 
-    // ---- CPU clock = master / 8 ----
-    @(posedge dut.CCLK);
+    // ---- CPU T-state = master / 8 ----
+    tstate;
     t0 = $realtime;
-    @(negedge dut.CCLK);
-    thigh = $realtime;
-    @(posedge dut.CCLK);
+    tstate;
     t1 = $realtime;
     cclk_hz = 1.0e9 / (t1 - t0);
-    duty = 100.0 * (thigh - t0) / (t1 - t0);
-    check_hz("Z80 clock CCLK", cclk_hz, CPU_HZ, 100.0);
-    if (duty < 49.0 || duty > 51.0) begin
-      $display("  FAIL  CCLK duty = %0.1f%%, expected 50%%", duty);
-      tb_errors = tb_errors + 1;
-    end else $display("  ok    CCLK duty = %0.1f%%", duty);
+    check_hz("Z80 T-state rate (CCLK_EN)", cclk_hz, CPU_HZ, 100.0);
 
-    @(posedge dut.CCLKx2);
-    t0 = $realtime;
-    @(posedge dut.CCLKx2);
-    t1 = $realtime;
-    x2_hz = 1.0e9 / (t1 - t0);
-    check_hz("CCLKx2", x2_hz, CPU_HZ * 2.0, 200.0);
-    check_i("CCLKx2 : CCLK ratio", $rtoi(x2_hz / cclk_hz + 0.5), 2);
+    // one clock wide, or the CPU would take two steps per T-state
+    width = 0;
+    while (dut.CCLK_EN !== 1'b1) @(negedge CLK24M);
+    while (dut.CCLK_EN === 1'b1) begin
+      width = width + 1;
+      @(negedge CLK24M);
+    end
+    check_i("CCLK_EN width in CLK24M clocks", width, 1);
 
     // ---- frame interrupt ----
     // vblk is the strobe that latches the CPU's frame interrupt. It must fire
@@ -263,13 +252,11 @@ module tb_fpga_nrx;
     // ---- NVC285 sync bus controller ----
     // 2H alternates every T-state: the CPU's slot, then the video's.
     tstate_2h(1'b0);
-    @(posedge dut.CCLK);
-    #1;
+    tstate;
     check_i("2H in the T-state after a CPU T-state", dut.h2, 1);
-    @(posedge dut.CCLK);
-    #1;
+    tstate;
     check_i("2H in the T-state after that", dut.h2, 0);
-    @(negedge dut.CCLK);
+    repeat (4) @(posedge CLK24M);
     #1;
     check_i("2H holds through the T-state", dut.h2, 0);
 

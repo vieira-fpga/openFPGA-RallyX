@@ -21,6 +21,8 @@ module tb_hvgen;
   localparam integer EXP_VTOTAL = 264;
   localparam integer EXP_VACT   = 224;
 
+  // HVGEN steps on every clock PCLK_EN is high for; held high here, so the
+  // clock itself is the 6.144 MHz pixel rate.
   reg PCLK = 0;
   always #81.380 PCLK = ~PCLK;  // 6.144 MHz
 
@@ -31,7 +33,8 @@ module tb_hvgen;
   HVGEN dut (
       .HPOS(HPOS),
       .VPOS(VPOS),
-      .PCLK(PCLK),
+      .CLK(PCLK),
+      .PCLK_EN(1'b1),
       .iRGB(12'hFFF),
       .oRGB(oRGB),
       .HBLK(HBLK),

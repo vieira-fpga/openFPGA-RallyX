@@ -3,47 +3,12 @@
 //  Simulation-only stand-ins for things Icarus cannot elaborate.
 //  Never listed in ap_core.qsf; simulation only.
 //
-//  T80s is VHDL and there is no free VHDL simulator installed, so it is
-//  stubbed unconditionally -- see the CPU note in sim/README.
-//
-//  LINEBUF wraps an altsyncram megafunction. Quartus ships a simulation model
-//  for it (eda/sim_lib/altera_mf.v) and tools/sim.py uses the real thing when
-//  it can find it. The fallback below is compiled only when it cannot, so a
-//  machine without Quartus can still run the suite -- at the cost of testing
-//  a hand-written model instead of the megafunction.
+//  T80s is VHDL, which Icarus cannot read, so the Verilog benches get this
+//  inert stand-in -- see the CPU note in sim/README.
 //============================================================================
 
-`ifdef LINEBUF_STUB
-module LINEBUF (
-    input            clock_a,
-    input      [9:0] address_a,
-    input      [8:0] data_a,
-    input            wren_a,
-    output reg [8:0] q_a,
-
-    input       clock_b,
-    input [9:0] address_b,
-    input [8:0] data_b,
-    input       wren_b
-);
-
-  reg [8:0] core[0:1023];
-  integer i;
-  initial for (i = 0; i < 1024; i = i + 1) core[i] = 9'h0;
-
-  always @(posedge clock_a) begin
-    q_a <= core[address_a];
-    if (wren_a) core[address_a] <= 9'h0;
-  end
-
-  always @(posedge clock_b) if (wren_b) core[address_b] <= data_b;
-
-endmodule
-`endif
-
-
 // Inert Z80. Holds every bus strobe inactive so the surrounding glue is quiet;
-// the CPU-clock testbench measures the divider feeding CLK, not the core.
+// the CPU testbench measures the enable feeding CEN, not the core.
 module T80s #(
     parameter T2Write = 1
 ) (
