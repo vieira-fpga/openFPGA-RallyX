@@ -1,9 +1,13 @@
 {
-    "[markdown]": {
-        "editor.defaultFormatter": "yzhang.markdown-all-in-one"
-    },
     "[python]": {
         "editor.defaultFormatter": "charliermarsh.ruff"
     },
+    "[verilog]": {
+        "editor.defaultFormatter": "chipsalliance.verible"
+    },
+    "[systemverilog]": {
+        "editor.defaultFormatter": "chipsalliance.verible"
+    },
+    "verible.arguments": ["--rules_config_search"],
     "editor.formatOnSave": true
 }
