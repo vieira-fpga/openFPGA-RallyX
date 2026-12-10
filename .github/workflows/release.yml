@@ -29,8 +29,11 @@ jobs:
             '.core.metadata.version=$v | .core.metadata.date_release=$d' core.json > "$tmp"
           mv "$tmp" core.json
 
+      # SignalTap is for debugging over JTAG and never ships. tools/build.py
+      # --signaltap adds its SLD assignments to the qsf for one compile; strip any
+      # that were committed by mistake, along with the switches that turn it on.
       - name: Disable SignalTap for release build
-        run: sed -i -E '/(SIGNALTAP_FILE|SLD_FILE|ENABLE_SIGNALTAP|USE_SIGNALTAP)/d' src/fpga/ap_core.qsf
+        run: sed -i -E '/(SIGNALTAP|SLD_|LOGIC_ANALYZER_INTERFACE)/d' src/fpga/ap_core.qsf
 
       - name: Compile bitstream (Quartus in Docker)
         run: |
@@ -38,6 +41,13 @@ jobs:
             raetro/quartus:pocket quartus_sh --flow compile ap_core
           sudo chown -R "$(id -u):$(id -g)" src/fpga/output_files
           test -f src/fpga/output_files/ap_core.rbf
+
+      - name: Check the bitstream has no SignalTap
+        run: |
+          if grep -q "In-System Debugging Instance" src/fpga/output_files/ap_core.map.rpt; then
+            echo "::error::The release bitstream contains a SignalTap instance"
+            exit 1
+          fi
 
       - name: Package SD layout and zip
         run: python3 tools/package.py --zip
